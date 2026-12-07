@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { buildCreateArgs, ensurePullRequest, findPullRequests, renderTitle } from '../../src/github/pull-request.js';
+import { buildCreateArgs, ensurePullRequest, findMergedReleasePullRequest, findPullRequests, renderTitle } from '../../src/github/pull-request.js';
 import { GitHubClient } from '../../src/github/client.js';
 import { assertPullRequestTargets } from '../../src/github/preflight.js';
 import { run } from '../../src/utils/command-runner.js';
@@ -154,5 +154,39 @@ describe('assertPullRequestTargets', () => {
     const gh = stub();
     await assertPullRequestTargets(gh, { repo: 'o/r', labels: [], reviewers: [], assignees: [] });
     expect(gh.listLabels).not.toHaveBeenCalled();
+  });
+});
+
+describe('findMergedReleasePullRequest', () => {
+  const merged = (over = {}) => ({
+    number: 5, url: 'https://x/pull/5', state: 'MERGED', headRefName: 'release/20261119-103000', baseRefName: 'main',
+    mergeCommit: { oid: 'a'.repeat(40) }, mergedAt: '2026-11-20T00:00:00Z', body: 'b', ...over,
+  });
+  it('picks the most recently merged release PR into the base', async () => {
+    const gh = fakeGh(() => JSON.stringify([
+      merged({ number: 1, mergedAt: '2026-11-01T00:00:00Z' }),
+      merged({ number: 2, mergedAt: '2026-11-21T00:00:00Z' }),
+      merged({ number: 3, mergedAt: '2026-11-30T00:00:00Z', headRefName: 'feature/x' }),
+      merged({ number: 4, mergedAt: '2026-12-01T00:00:00Z', baseRefName: 'dev' }),
+    ]));
+    const pr = await findMergedReleasePullRequest(gh, { repo: 'o/r', base: 'main', branchPrefix: 'release' });
+    expect(pr.number).toBe(2);
+    const args = gh.exec.mock.calls[0][0];
+    expect(args.slice(0, 8)).toEqual(['pr', 'list', '--repo', 'o/r', '--state', 'merged', '--base', 'main']);
+  });
+  it('fails clearly when none is found', async () => {
+    const gh = fakeGh(() => '[]');
+    await expect(findMergedReleasePullRequest(gh, { repo: 'o/r', base: 'main', branchPrefix: 'release' }))
+      .rejects.toThrow(/No merged release pull request/);
+  });
+  it('views a specific PR by number and requires it to be merged into the base', async () => {
+    const view = (pr) => fakeGh(() => JSON.stringify(pr));
+    const gh = view(merged());
+    expect((await findMergedReleasePullRequest(gh, { repo: 'o/r', base: 'main', branchPrefix: 'release', number: 5 })).number).toBe(5);
+    expect(gh.exec.mock.calls[0][0].slice(0, 5)).toEqual(['pr', 'view', '5', '--repo', 'o/r']);
+    await expect(findMergedReleasePullRequest(view(merged({ state: 'OPEN' })), { repo: 'o/r', base: 'main', branchPrefix: 'release', number: 5 }))
+      .rejects.toThrow(/not merged/);
+    await expect(findMergedReleasePullRequest(view(merged({ baseRefName: 'dev' })), { repo: 'o/r', base: 'main', branchPrefix: 'release', number: 5 }))
+      .rejects.toThrow(/targets "dev", not "main"/);
   });
 });

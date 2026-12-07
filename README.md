@@ -31,6 +31,8 @@ The tool never reads or stores GitHub tokens; authentication is entirely delegat
 release-cli init                                          # writes release.config.json (dry-run enabled)
 release-cli release --config ./release.config.json --dry-run   # preview
 release-cli release --config ./release.config.json --no-dry-run # real release (asks for confirmation)
+# ...review and merge the release PR, then:
+release-cli publish --config ./release.config.json --no-dry-run # tag v1.3.0 + GitHub release
 ```
 
 `release.config.json` ships with `"dryRun": true`. A real release needs `"dryRun": false` in the config or `--no-dry-run` on the command line.
@@ -53,10 +55,13 @@ release-cli release --config ./release.config.json \
 | Command | Purpose |
 |---|---|
 | `release-cli release --config <file>` | Run (or preview) a release |
+| `release-cli publish --config <file>` | After the release PR is merged: tag its merge commit with the recorded version, push the tag, create a GitHub release |
 | `release-cli init [-o file] [--force]` | Write a starter config; never overwrites without confirmation |
 | `release-cli config --config <file>` | Validate and print the effective configuration |
 
 `release` options: `--config <path>` (required), `--commit <hash>`, `--base-branch`, `--production-branch`, `--dry-run`, `--no-dry-run`, `--no-push` (implies `--no-pr`), `--no-pr`, `-y/--yes` (skip confirmation), `-C/--cwd <path>` (repository directory, default: current directory), `--verbose`, `--help`, `--version`. CLI flags override the config file. There is no implicit config lookup: `--config` is always required.
+
+`publish` options: `--config <path>` (required), `--pr <number>` (default: the most recently merged `<branchPrefix>/*` PR into the production branch), `--dry-run`, `--no-dry-run`, `-y/--yes`, `-C/--cwd <path>`, `--verbose`. It reads the version from the hidden marker that `release` writes into the PR description, checks that the PR's merge commit is on the production branch and that the tag exists neither locally nor on the remote, then runs `git tag --annotate`, pushes only that tag (never forced), and runs `gh release create <tag> --verify-tag` with the PR description (minus the marker) as notes. It needs a Git committer identity for the annotated tag. If a later step fails, the error lists the tag left behind and the commands to delete it.
 
 ## External configuration
 
@@ -140,7 +145,7 @@ Each release suggests the next version. The current version is the highest `<tag
 7. Validate ancestry (below), compute the range, generate notes and the branch name; check the branch is free locally and remotely.
 8. Print the full plan. Stop here in dry-run.
 9. Ask for confirmation (or `--yes`).
-10. `git branch --no-track <branch> <cutoff>`, then `git push --set-upstream <remote> refs/heads/<branch>:refs/heads/<branch>`, then `gh pr create`.
+10. `git branch --no-track <branch> <cutoff>`, then `git push --no-follow-tags --set-upstream <remote> refs/heads/<branch>:refs/heads/<branch>` (only the branch, even with `push.followTags`), then `gh pr create`.
 11. Print a summary and the PR URL.
 
 The release branch is created **without switching** your current branch (`git branch`, not `git switch -c`), so your checkout and working tree are never disturbed. It points at exactly the cutoff commit.

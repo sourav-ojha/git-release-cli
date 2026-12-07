@@ -8,6 +8,8 @@
 - Squash mode no longer hides a new commit whose subject repeats one from an earlier release; matching now considers commit times and counts each listed line once.
 - New `release.timezone` (`local` | `utc`, default `local`) for the branch timestamp and `{date}` in the PR title.
 - Version suggestion from Conventional Commits and the latest production tag (`release.tagPrefix`, `release.initialVersion`), shown in the plan, available as `{version}` in the PR title, and recorded in the PR body.
+- New `publish` command: after the release PR is merged, tag its merge commit with the recorded version, push the tag and create a GitHub release.
+- Pushes use `--no-follow-tags`, so `push.followTags` can no longer push unrelated local tags along with the release branch.
 
 ## 0.1.0 — 2026-11-19
 

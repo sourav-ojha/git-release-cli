@@ -66,6 +66,40 @@ describe('release-cli binary', () => {
     expect(r.stderr).toMatch(/--config/);
   });
 
+  it('publish --help lists its options', async () => {
+    const r = await cli(['publish', '--help']);
+    expect(r.code).toBe(0);
+    for (const opt of ['--config', '--pr <number>', '--no-dry-run', '--yes', '--cwd']) expect(r.stdout).toContain(opt);
+  });
+
+  it('publish dry-run prints the plan and creates no tag', async () => {
+    const fx = createFixture();
+    fx.commit('feat: hello');
+    fx.pushDev();
+    fx.git('switch', '-q', 'main');
+    fx.git('merge', '-q', '--no-ff', '-m', 'merge', 'dev');
+    fx.git('push', '-q', 'origin', 'main');
+    const sha = fx.git('rev-parse', 'HEAD');
+    fx.git('switch', '-q', 'dev');
+    const cfg = writeConfig(fx.root, { release: { baseBranch: 'dev', productionBranch: 'main' } });
+    const pr = { number: 5, url: 'https://github.com/acme/widgets/pull/5', state: 'MERGED', headRefName: 'release/x', baseRefName: 'main', mergeCommit: { oid: sha }, mergedAt: '2026-11-20T00:00:00Z', body: '<!-- release-cli:version=0.2.0 -->\nnotes' };
+    const r = await cli(['publish', '--config', cfg, '-C', fx.work], {
+      env: { PATH: `${FAKE}${path.delimiter}${process.env.PATH}`, GH_FAKE_PR_LIST: JSON.stringify([pr]) },
+    });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('PUBLISH PLAN — DRY RUN');
+    expect(r.stdout).toContain(`v0.2.0 at ${sha}`);
+    expect(fx.git('tag', '--list')).toBe('');
+  });
+
+  it('publish rejects a non-numeric --pr', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfg-'));
+    const cfg = writeConfig(dir, { release: { baseBranch: 'dev', productionBranch: 'main' } });
+    const r = await cli(['publish', '--config', cfg, '--pr', 'abc']);
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toMatch(/--pr/);
+  });
+
   it('init refuses to overwrite without confirmation', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'init-'));
     expect((await cli(['init'], { cwd: dir })).code).toBe(0);

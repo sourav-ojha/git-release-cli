@@ -140,6 +140,17 @@ describe('safety validation', () => {
   });
 });
 
+describe('pushing', () => {
+  it('pushes only the release branch even with push.followTags', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    fx.git('config', 'push.followTags', 'true');
+    fx.git('tag', '-a', 'stray', '-m', 'local only', 'dev');
+    await release();
+    expect(git(fx.remote, 'tag', '--list')).toBe('');
+  });
+});
+
 describe('version suggestion', () => {
   it('suggests a minor bump from the latest production tag', async () => {
     fx.git('tag', 'v1.2.3', 'main');

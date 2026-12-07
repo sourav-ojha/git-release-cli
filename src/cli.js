@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import { configCommand } from './commands/config.js';
 import { initCommand } from './commands/init.js';
+import { publishCommand } from './commands/publish.js';
 import { releaseCommand } from './commands/release.js';
 import { createLogger } from './utils/logger.js';
 
@@ -23,6 +24,11 @@ const wrap = (fn) => async (...args) => {
     process.exitCode = error.exitCode ?? 1;
   }
 };
+
+function parsePullRequestNumber(value) {
+  if (!/^[1-9]\d*$/.test(value)) throw new InvalidArgumentError('--pr must be a pull request number.');
+  return Number(value);
+}
 
 function reportError(error) {
   const known = typeof error.exitCode === 'number';
@@ -51,6 +57,18 @@ program
   .option('-C, --cwd <path>', 'repository directory (default: current directory)')
   .option('--verbose', 'print debug output')
   .action(wrap((opts, cmd) => releaseCommand(opts, { logger, sourceOf: (k) => cmd.getOptionValueSource(k) })));
+
+program
+  .command('publish')
+  .description('After the release PR is merged: tag its merge commit with the suggested version and create a GitHub release (dry-run is the safe default)')
+  .requiredOption('--config <path>', 'path to the JSON configuration file')
+  .option('--pr <number>', 'publish this merged pull request (default: the latest merged release PR)', parsePullRequestNumber)
+  .option('--dry-run', 'preview only; change nothing')
+  .option('--no-dry-run', 'perform the publish even if the config enables dryRun')
+  .option('-y, --yes', 'skip the confirmation prompt')
+  .option('-C, --cwd <path>', 'repository directory (default: current directory)')
+  .option('--verbose', 'print debug output')
+  .action(wrap((opts, cmd) => publishCommand(opts, { logger, sourceOf: (k) => cmd.getOptionValueSource(k) })));
 
 program
   .command('init')

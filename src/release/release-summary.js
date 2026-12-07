@@ -44,7 +44,7 @@ export function plannedOperations(plan) {
   const ops = [];
   if (config.git.fetchBeforeRelease) ops.push(`git fetch ${remote}`);
   ops.push(`git branch --no-track ${branch} ${cutoff}`);
-  if (config.options.pushBranch) ops.push(`git push --set-upstream ${remote} refs/heads/${branch}:refs/heads/${branch}`);
+  if (config.options.pushBranch) ops.push(`git push --no-follow-tags --set-upstream ${remote} refs/heads/${branch}:refs/heads/${branch}`);
   if (config.options.createPullRequest) {
     const pr = config.pullRequest;
     const extra = [

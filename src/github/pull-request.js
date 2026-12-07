@@ -74,3 +74,46 @@ export async function ensurePullRequest(gh, params, { logger } = {}) {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+const MERGED_FIELDS = 'number,url,state,headRefName,baseRefName,mergeCommit,mergedAt,body';
+
+function parseJson(out, what) {
+  try {
+    return JSON.parse(out || 'null');
+  } catch (cause) {
+    throw new GitHubError(`Could not parse "${what}" output.`, { cause });
+  }
+}
+
+/**
+ * The merged release PR to publish: PR `number` when given (must be merged into `base`),
+ * otherwise the most recently merged PR from a `<branchPrefix>/...` branch into `base`.
+ * @returns {Promise<{number:number,url:string,headRefName:string,mergeCommit:{oid:string},body:string}>}
+ */
+export async function findMergedReleasePullRequest(gh, { repo, base, branchPrefix, number }) {
+  if (number !== undefined) {
+    const pr = parseJson(await gh.exec(['pr', 'view', String(number), '--repo', repo, '--json', MERGED_FIELDS]), 'gh pr view');
+    if (!pr || pr.state !== 'MERGED') {
+      throw new GitHubError(`Pull request #${number} is not merged (state: ${pr?.state ?? 'unknown'}).`, {
+        hint: 'Merge the release pull request first, then publish.',
+      });
+    }
+    if (pr.baseRefName !== base) {
+      throw new GitHubError(`Pull request #${number} targets "${pr.baseRefName}", not "${base}".`);
+    }
+    return pr;
+  }
+  const list = parseJson(
+    await gh.exec(['pr', 'list', '--repo', repo, '--state', 'merged', '--base', base, '--json', MERGED_FIELDS, '--limit', '100']),
+    'gh pr list',
+  ) ?? [];
+  const candidates = list
+    .filter((pr) => pr.baseRefName === base && pr.headRefName?.startsWith(`${branchPrefix}/`))
+    .sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)));
+  if (!candidates.length) {
+    throw new GitHubError(`No merged release pull request (${branchPrefix}/* -> ${base}) found.`, {
+      hint: 'Merge the release pull request first, or pass --pr <number>.',
+    });
+  }
+  return candidates[0];
+}
