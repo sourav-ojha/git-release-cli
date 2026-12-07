@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runRelease } from '../../src/release/release-manager.js';
-import { createFixture, git, makeConfig } from '../fixtures/repo.js';
+import { formatPlan } from '../../src/release/release-summary.js';
+import { createFixture, git, gitAt, makeConfig } from '../fixtures/repo.js';
 
 const NOW = new Date(2026, 10, 19, 10, 30, 0);
 const BRANCH = 'release/20261119-103000';
@@ -139,6 +140,186 @@ describe('safety validation', () => {
   });
 });
 
+describe('changelog options', () => {
+  it('applies changelog config, counts only included commits and notes exclusions', async () => {
+    fx.commit('feat: visible');
+    fx.commit('chore: hidden');
+    fx.commit('Bump lodash from 1 to 2');
+    fx.pushDev();
+    const result = await release({ changelog: { exclude: ['^Bump '], hiddenTypes: ['chore'], headings: { feat: 'New' } }, options: { dryRun: true } });
+    expect(result.plan.commitCount).toBe(2);
+    expect(result.plan.body).toContain('## New');
+    expect(result.plan.body).not.toContain('Hidden');
+    expect(result.plan.notes.join('\n')).toMatch(/1 commit\(s\) excluded by changelog.exclude/);
+  });
+
+  it('refuses a real run when every commit is excluded', async () => {
+    fx.commit('Bump lodash from 1 to 2');
+    fx.pushDev();
+    const err = await release({ changelog: { exclude: ['^Bump '] } }).catch((e) => e);
+    expect(err.message).toMatch(/Nothing to release: all 1 commit\(s\) after main were excluded by changelog.exclude/);
+    expect(err.hint).toMatch(/changelog.exclude/);
+    const dry = await release({ changelog: { exclude: ['^Bump '] }, options: { dryRun: true } });
+    expect(dry.plan.notes.join('\n')).not.toMatch(/No commits between/);
+  });
+});
+
+describe('links in release notes', () => {
+  const githubLike = () => {
+    // origin is configured as a GitHub URL, rewritten to the local bare repo for transport
+    fx.git('config', `url.${fx.remote}.insteadOf`, 'https://github.com/acme/widgets');
+    fx.git('remote', 'set-url', 'origin', 'https://github.com/acme/widgets');
+  };
+  it('links commits and issue refs for a hosted remote', async () => {
+    const sha = fx.commit('fix: crash (#42)');
+    fx.pushDev();
+    githubLike();
+    const { plan } = await release({ options: { dryRun: true } });
+    expect(plan.body).toContain(`[#42](https://github.com/acme/widgets/issues/42)`);
+    expect(plan.body).toContain(`[${sha.slice(0, 7)}](https://github.com/acme/widgets/commit/${sha})`);
+  });
+  it('can be turned off with changelog.links: false', async () => {
+    const sha = fx.commit('fix: crash (#42)');
+    fx.pushDev();
+    githubLike();
+    const { plan } = await release({ changelog: { links: false }, options: { dryRun: true } });
+    expect(plan.body).toContain(`Crash (#42) (${sha.slice(0, 7)})`);
+  });
+});
+
+describe('changelog.file', () => {
+  const IDENTITY = { GIT_AUTHOR_NAME: 'Rel', GIT_AUTHOR_EMAIL: 'rel@example.test', GIT_COMMITTER_NAME: 'Rel', GIT_COMMITTER_EMAIL: 'rel@example.test' };
+  beforeEach(() => Object.assign(process.env, IDENTITY));
+  afterEach(() => {
+    for (const k of Object.keys(IDENTITY)) delete process.env[k];
+  });
+  const withFile = (over = {}) => ({ changelog: { file: 'CHANGELOG.md' }, ...over });
+
+  it('adds a CHANGELOG commit on top of the cutoff without touching the checkout', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    const before = { dev: fx.git('rev-parse', 'dev'), status: fx.git('status', '--porcelain') };
+    const result = await release(withFile());
+    expect(result.head).not.toBe(result.cutoff);
+    expect(fx.git('rev-parse', `${BRANCH}^`)).toBe(result.cutoff);
+    expect(fx.git('rev-parse', BRANCH)).toBe(result.head);
+    expect(git(fx.remote, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(result.head);
+    expect(fx.git('log', '-1', '--format=%s', BRANCH)).toBe('chore(release): v0.1.0');
+    expect(fx.git('diff', '--name-only', `${BRANCH}^`, BRANCH)).toBe('CHANGELOG.md');
+    const content = fx.git('show', `${BRANCH}:CHANGELOG.md`);
+    expect(content).toMatch(/^# Changelog\n\n## v0\.1\.0 — \d{4}-\d{2}-\d{2}\n\n### Features\n\n- Big thing/);
+    expect(fx.git('rev-parse', 'dev')).toBe(before.dev);
+    expect(fx.git('status', '--porcelain')).toBe(before.status);
+    expect(fx.git('symbolic-ref', '--short', 'HEAD')).toBe('dev');
+    expect(result.plan.notes.join('\n')).toMatch(/merge main back into dev/);
+  });
+
+  it('preserves existing CHANGELOG content below the new section', async () => {
+    writeFileSync(path.join(fx.work, 'CHANGELOG.md'), '# Changelog\n\n## v0.0.1 — 2026-01-01\n\n- old\n');
+    fx.git('add', 'CHANGELOG.md');
+    fx.commit('docs: start changelog');
+    fx.pushDev();
+    await release(withFile());
+    const content = fx.git('show', `${BRANCH}:CHANGELOG.md`);
+    expect(content).toMatch(/^# Changelog\n\n## v0\.1\.0 — [\s\S]*\n\n## v0\.0\.1 — 2026-01-01\n\n- old$/);
+    expect(content).toContain('- old');
+  });
+
+  it('refuses a changelog path that is a symlink, before creating anything', async () => {
+    symlinkSync('docs/notes.md', path.join(fx.work, 'CHANGELOG.md'));
+    fx.git('add', 'CHANGELOG.md');
+    fx.commit('chore: link changelog');
+    fx.pushDev();
+    await expect(release(withFile())).rejects.toThrow(/CHANGELOG.md" is not a regular file/);
+    expect(fx.git('branch', '--list', 'release/*')).toBe('');
+  });
+
+  it('creates the file in a directory that does not exist yet', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    await release({ changelog: { file: 'docs/CHANGELOG.md' } });
+    expect(fx.git('show', `${BRANCH}:docs/CHANGELOG.md`)).toMatch(/^# Changelog\n\n## v0\.1\.0/);
+  });
+
+  it('dry-run with changelog.file mutates nothing and shows the extra commit', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    const before = fx.snapshot();
+    const result = await release(withFile({ options: { dryRun: true, createPullRequest: false } }));
+    expect(fx.snapshot()).toEqual(before);
+    expect(formatPlan(result.plan)).toMatch(/commit "chore\(release\): v0\.1\.0" updating CHANGELOG\.md/);
+  });
+});
+
+describe('pushing', () => {
+  it('pushes only the release branch even with push.followTags', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    fx.git('config', 'push.followTags', 'true');
+    fx.git('tag', '-a', 'stray', '-m', 'local only', 'dev');
+    await release();
+    expect(git(fx.remote, 'tag', '--list')).toBe('');
+  });
+});
+
+describe('version suggestion', () => {
+  it('suggests a minor bump from the latest production tag', async () => {
+    fx.git('tag', 'v1.2.3', 'main');
+    fx.git('push', '-q', 'origin', 'v1.2.3');
+    fx.commit('feat: x');
+    fx.pushDev();
+    const result = await release({ pullRequest: { title: 'Release {version}' } });
+    expect(result.plan.version).toEqual({ previous: '1.2.3', next: '1.3.0', bump: 'minor', tag: 'v1.3.0' });
+    expect(result.plan.title).toBe('Release v1.3.0');
+    expect(result.plan.body.split('\n')[0]).toBe('<!-- release-cli:version=1.3.0 -->');
+    expect(result.plan.body).toContain('Version: `v1.3.0`');
+    expect(formatPlan(result.plan)).toContain('Version:     v1.2.3 -> v1.3.0 (minor)');
+  });
+
+  it('ignores non-semver tags and starts at initialVersion', async () => {
+    for (const t of ['v2.0.0-rc.1', 'vfoo', 'release-1']) fx.git('tag', t, 'main');
+    fx.commit('fix: y');
+    fx.pushDev();
+    const result = await release({ release: { initialVersion: '1.0.0' }, options: { dryRun: true } });
+    expect(result.plan.version).toEqual({ previous: null, next: '1.0.0', bump: 'patch', tag: 'v1.0.0' });
+    expect(formatPlan(result.plan)).toContain('Version:     (none) -> v1.0.0 (initial)');
+    expect(result.plan.notes.join('\n')).toMatch(/No vX\.Y\.Z tag is reachable from origin\/main.*git fetch --tags/);
+  });
+
+  it('picks the highest tag numerically and honours an empty prefix', async () => {
+    for (const t of ['v1.9.0', 'v1.10.0', '3.0.0-beta', '2.1.0']) fx.git('tag', t, 'main');
+    fx.commit('fix: y');
+    fx.pushDev();
+    const withV = await release({ options: { dryRun: true } });
+    expect(withV.plan.version.previous).toBe('1.10.0');
+    expect(withV.plan.notes.join('\n')).not.toMatch(/No .*tag is reachable/);
+    const bare = await release({ release: { tagPrefix: '' }, options: { dryRun: true } });
+    expect(bare.plan.version).toMatchObject({ previous: '2.1.0', next: '2.1.1', tag: '2.1.1' });
+  });
+
+  it('ignores tags that are not on production', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    fx.git('tag', 'v9.9.9', 'dev');
+    const result = await release({ options: { dryRun: true } });
+    expect(result.plan.version.previous).toBeNull();
+  });
+});
+
+describe('partial failures', () => {
+  it('omits the remote delete command when the push failed', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    fx.git('remote', 'set-url', '--push', 'origin', path.join(fx.root, 'nope.git'));
+    const err = await release().catch((e) => e);
+    expect(err.step).toBe('push release branch');
+    const text = err.partialState.join('\n');
+    expect(text).toContain(`git branch -D ${BRANCH}`);
+    expect(text).not.toContain('--delete');
+    expect(text).toMatch(/NOT pushed/);
+  });
+});
+
 describe('empty ranges and dry-run', () => {
   it('previews an empty range but refuses to execute it', async () => {
     const dry = await release({ options: { dryRun: true } });
@@ -171,7 +352,7 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
   });
   afterEach(() => {
     process.env.PATH = originalPath;
-    for (const k of ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_AUTH', 'GH_FAKE_CREATE']) delete process.env[k];
+    for (const k of ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_AUTH', 'GH_FAKE_CREATE', 'GH_FAKE_LABELS', 'GH_FAKE_MISSING_USERS', 'GH_FAKE_LOGIN']) delete process.env[k];
   });
   const calls = () => readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const prOpts = { options: { createPullRequest: true }, pullRequest: { draft: true, labels: ['release'], reviewers: ['alice'], assignees: ['bob'], includeCommitAuthors: true } };
@@ -210,6 +391,8 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
     expect(err.step).toBe('create pull request');
     expect(err.partialState.join('\n')).toMatch(/created and left in place/);
     expect(err.partialState.join('\n')).toMatch(/pushed to "origin"/);
+    expect(err.partialState).toContain(`Delete the local branch: git branch -D ${BRANCH}`);
+    expect(err.partialState).toContain(`Delete the remote branch: git push origin --delete refs/heads/${BRANCH}`);
     expect(fx.git('rev-parse', '--verify', BRANCH)).toBeTruthy();
   });
 
@@ -219,6 +402,49 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
     process.env.GH_FAKE_AUTH = 'fail';
     await expect(release(prOpts)).rejects.toThrow(/not authenticated/);
     expect(fx.git('branch', '--list', 'release/*')).toBe('');
+  });
+
+  it('stops before any mutation when a label is missing', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_LABELS = '[]';
+    const before = git(fx.remote, 'for-each-ref', '--format=%(refname)');
+    const err = await release(prOpts).catch((e) => e);
+    expect(err.message).toMatch(/Missing labels: release/);
+    expect(err.step).toBe('verify binaries and remote');
+    expect(err.partialState).toEqual([]);
+    expect(fx.git('branch', '--list', 'release/*')).toBe('');
+    expect(git(fx.remote, 'for-each-ref', '--format=%(refname)')).toBe(before);
+  });
+
+  it('stops before any mutation when an assignee is unknown', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_MISSING_USERS = 'bob';
+    const before = git(fx.remote, 'for-each-ref', '--format=%(refname)');
+    const err = await release(prOpts).catch((e) => e);
+    expect(err.message).toMatch(/unknown users: bob/);
+    expect(err.step).toBe('verify binaries and remote');
+    expect(fx.git('branch', '--list', 'release/*')).toBe('');
+    expect(git(fx.remote, 'for-each-ref', '--format=%(refname)')).toBe(before);
+  });
+
+  it('does not request a review from the PR author', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_LOGIN = 'alice';
+    const result = await release(prOpts);
+    const create = calls().find((c) => c.args[1] === 'create');
+    expect(create.args).not.toContain('--reviewer');
+    expect(result.plan.notes.join('\n')).toMatch(/Reviewer "alice" is the pull request author/);
+  });
+
+  it('dry-run reports a failing preflight as a note', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_LABELS = '[]';
+    const result = await release({ ...prOpts, options: { dryRun: true, createPullRequest: true } });
+    expect(result.plan.notes.join('\n')).toMatch(/PR preflight would fail in a real run: .*Missing labels/);
   });
 
   it('dry-run never calls pr create', async () => {
@@ -235,10 +461,10 @@ describe('squash-merged production (productionMergeStyle: squash)', () => {
   const squashCfg = { release: { productionMergeStyle: 'squash' } };
 
   // Simulate a squash release: main gets ONE new commit whose body lists dev's commits.
-  function squashReleaseOfDev(subjects) {
+  function squashReleaseOfDev(subjects, date) {
     fx.git('switch', '-q', 'main');
     fx.git('merge', '--squash', 'dev');
-    fx.git('commit', '-q', '-m', `release: first\n\n${subjects.map((s) => `* ${s}`).join('\n')}`);
+    gitAt(fx.work, date, 'commit', '-q', '-m', `release: first\n\n${subjects.map((s) => `* ${s}`).join('\n')}`);
     fx.git('push', '-q', 'origin', 'main');
     fx.git('switch', '-q', 'dev');
   }
@@ -259,6 +485,30 @@ describe('squash-merged production (productionMergeStyle: squash)', () => {
     expect(result.plan.body).toContain('Brand new');
     expect(result.plan.body).not.toContain('Released one');
     expect(fx.git('rev-parse', BRANCH)).toBe(result.cutoff);
+  });
+
+  it('keeps a new commit that repeats an already-released subject', async () => {
+    fx.commit('fix: typo', fx.work, { date: '2026-01-01T00:00:00Z' });
+    fx.pushDev();
+    squashReleaseOfDev(['fix: typo'], '2026-01-02T00:00:00Z');
+    fx.commit('fix: typo', fx.work, { date: '2026-01-03T00:00:00Z' });
+    fx.pushDev();
+    const result = await release({ ...squashCfg });
+    expect(result.plan.commitCount).toBe(1);
+    expect(result.plan.body).toContain('Typo');
+  });
+
+  it('still omits released commits after production is merged back into base', async () => {
+    fx.commit('feat: released one');
+    fx.pushDev();
+    squashReleaseOfDev(['feat: released one']);
+    fx.git('merge', '-q', '--no-ff', '-m', 'Merge main into dev', 'main');
+    fx.commit('fix: two');
+    fx.pushDev();
+    const result = await release({ ...squashCfg });
+    expect(result.plan.commitCount).toBe(1);
+    expect(result.plan.body).toContain('Two');
+    expect(result.plan.body).not.toContain('Released one');
   });
 
   it('rejects when the release would revert a production-only change', async () => {

@@ -31,6 +31,8 @@ The tool never reads or stores GitHub tokens; authentication is entirely delegat
 release-cli init                                          # writes release.config.json (dry-run enabled)
 release-cli release --config ./release.config.json --dry-run   # preview
 release-cli release --config ./release.config.json --no-dry-run # real release (asks for confirmation)
+# ...review and merge the release PR, then:
+release-cli publish --config ./release.config.json --no-dry-run # tag v1.3.0 + GitHub release
 ```
 
 `release.config.json` ships with `"dryRun": true`. A real release needs `"dryRun": false` in the config or `--no-dry-run` on the command line.
@@ -53,10 +55,30 @@ release-cli release --config ./release.config.json \
 | Command | Purpose |
 |---|---|
 | `release-cli release --config <file>` | Run (or preview) a release |
+| `release-cli publish --config <file>` | After the release PR is merged: tag its merge commit with the recorded version, push the tag, create a GitHub release |
 | `release-cli init [-o file] [--force]` | Write a starter config; never overwrites without confirmation |
 | `release-cli config --config <file>` | Validate and print the effective configuration |
 
-`release` options: `--config <path>` (required), `--commit <hash>`, `--base-branch`, `--production-branch`, `--dry-run`, `--no-dry-run`, `--no-push` (implies `--no-pr`), `--no-pr`, `-y/--yes` (skip confirmation), `-C/--cwd <path>` (repository directory, default: current directory), `--verbose`, `--help`, `--version`. CLI flags override the config file. There is no implicit config lookup: `--config` is always required.
+`release` options: `--config <path>`, `--commit <hash>`, `--base-branch`, `--production-branch`, `--dry-run`, `--no-dry-run`, `--no-push` (implies `--no-pr`), `--no-pr`, `-y/--yes` (skip confirmation), `-C/--cwd <path>` (repository directory, default: current directory), `--notes-file <path>` (also write the full, untruncated notes as Markdown; parent directories are created; written in dry-run too), `--json`, `--verbose`, `--help`, `--version`. CLI flags override the config file.
+
+**Configuration lookup:** without `--config`, `release`, `publish` and `config` use `release.config.json` at the root of the repository (`-C` or the current directory) and print which file they used. No other directory or file name is searched; outside a repository `--config` is required.
+
+**`--json`** (`release`, `publish`): all human output goes to stderr and stdout gets exactly one JSON line. `release`: `{ ok, dryRun, branch, cutoff, head, commitCount, version, title, pushed, pullRequest, notesFile, warnings }` (`head` is the branch tip: the cutoff, or the `changelog.file` commit on top of it). `publish`: `{ ok, dryRun, version, tag, sha, pullRequestNumber, pullRequestUrl, releaseUrl, warnings }`. `warnings` holds the plan's notes, such as a PR preflight that would fail in a real run. On failure: `{ ok: false, error, step, hint, partialState }`, with the usual exit code.
+
+`publish` options: `--config <path>`, `--pr <number>` (default: the most recently merged `<branchPrefix>/*` PR into the production branch), `--dry-run`, `--no-dry-run`, `-y/--yes`, `-C/--cwd <path>`, `--json`, `--verbose`. Only pull requests from a `<branchPrefix>/*` branch in the same repository qualify (fork PRs are refused, since their author can edit the description after the merge); the plan shows the PR author. It reads the version from the hidden marker that `release` writes into the PR description, checks that the PR's merge commit is on the production branch and that the tag exists neither locally nor on the remote, then runs `git tag --annotate`, pushes only that tag (never forced), and runs `gh release create <tag> --verify-tag` with the PR description (minus the marker) as notes. It needs a Git committer identity for the annotated tag. If a later step fails, the error lists the tag left behind and the commands to delete it.
+
+### In CI (GitHub Actions)
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }          # full history: ancestry checks fail closed on shallow clones
+- run: npx @souravojha/git-release-cli release --no-dry-run --yes --json --notes-file "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/release.json"
+  env: { GH_TOKEN: ${{ secrets.RELEASE_TOKEN }} }
+```
+
+Write output files outside the checkout (here `$RUNNER_TEMP`): an untracked file in the repository fails the clean-working-tree check.
+
+Set `release.timezone` to `utc` so branch names do not depend on the runner's zone.
 
 ## External configuration
 
@@ -82,10 +104,10 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 
 ```json
 {
-  "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge" },
+  "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge", "timezone": "local", "tagPrefix": "v", "initialVersion": "0.1.0" },
   "pullRequest": { "title": "Release: {date}", "draft": false, "labels": ["release"], "reviewers": [], "assignees": [], "includeCommitAuthors": false },
   "git": { "remote": "origin", "fetchBeforeRelease": true, "requireCleanWorkingTree": true },
-  "changelog": { "includeMerges": false },
+  "changelog": { "includeMerges": false, "links": true, "file": null, "exclude": [], "hiddenTypes": [], "headings": {}, "typeAliases": {} },
   "options": { "dryRun": true, "pushBranch": true, "createPullRequest": true }
 }
 ```
@@ -95,9 +117,12 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `release.baseBranch` | **required** | Development branch the release is cut from. Letters, digits, `. _ - /`. |
 | `release.productionBranch` | **required** | PR target. Must differ from `baseBranch`. |
 | `release.branchPrefix` | `release` | Release branch is `<prefix>/<timestamp>`. |
-| `release.branchTimestampFormat` | `YYYYMMDD-HHmmss` | Tokens `YYYY MM DD HH mm ss` (local time); separators `- _ .`; must include `YYYY`, `MM`, `DD`. |
-| `release.productionMergeStyle` | `merge` | `merge`: production must be an ancestor of the cutoff. `squash`: for repos whose release PRs are squash-merged into production (production is never an ancestor of base). Ancestry is replaced by a content check (abort if the release would revert a production-only change) and commits already listed in production squash-commit messages are left out of the notes. |
-| `pullRequest.title` | `Release: {date}` | Placeholders `{date}` (e.g. `19 November 2026`), `{branch}`, `{commit}` (7-char cutoff). Unknown placeholders are rejected. |
+| `release.branchTimestampFormat` | `YYYYMMDD-HHmmss` | Tokens `YYYY MM DD HH mm ss` (in `release.timezone`); separators `- _ .`; must include `YYYY`, `MM`, `DD`. |
+| `release.productionMergeStyle` | `merge` | `merge`: production must be an ancestor of the cutoff. `squash`: for repos whose release PRs are squash-merged into production (production is never an ancestor of base). Ancestry is replaced by a content check (abort if the release would revert a production-only change) and commits already listed in production squash-commit messages are left out of the notes. A commit counts as listed only if a production commit made at or after it names its subject, and each listed line covers one commit, so a later commit that reuses a released subject (e.g. `fix: typo`) still appears. When commit times were rewritten after a release (base branch rebased, clock skew), a released commit can show up again in the notes; changes are never hidden. |
+| `release.timezone` | `local` | `local` or `utc`. Time zone for the branch timestamp and the `{date}` title placeholder. Use `utc` when releases run from CI and laptops, so names do not depend on the machine's zone. |
+| `release.tagPrefix` | `v` | Prefix of version tags (`v1.2.3`). May be empty. |
+| `release.initialVersion` | `0.1.0` | Version suggested when production has no version tag yet. |
+| `pullRequest.title` | `Release: {date}` | Placeholders `{date}` (e.g. `19 November 2026`), `{branch}`, `{commit}` (7-char cutoff), `{version}` (suggested tag, e.g. `v1.3.0`). Unknown placeholders are rejected. |
 | `pullRequest.draft` | `false` | Create a draft PR. |
 | `pullRequest.labels` | `[]` | Labels must already exist in the GitHub repo. |
 | `pullRequest.reviewers` / `assignees` | `[]` | GitHub logins (or `org/team` for reviewers). |
@@ -106,6 +131,12 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `git.fetchBeforeRelease` | `true` | `git fetch <remote>` before a real run. |
 | `git.requireCleanWorkingTree` | `true` | Fail on any uncommitted or untracked file. |
 | `changelog.includeMerges` | `false` | Include merge commits in notes. |
+| `changelog.links` | `true` | Link each short hash to its commit and `#123` references to the issue/PR, using the web URL derived from the configured remote URL (`git@host:owner/repo`, `ssh://`, `https://`; credentials and ports dropped). Local-path remotes and SSH host aliases (`git@github-work:o/r`) get no links. Link shapes (`/commit/`, `/issues/`) follow GitHub. |
+| `changelog.file` | `null` | Path (relative to the repository root) of a changelog to update, e.g. `CHANGELOG.md`. The release branch then gets one extra commit, `chore(release): <tag>`, on top of the cutoff, adding a `## <tag> — YYYY-MM-DD` section with the notes (below the file's `#` title; the file is created if missing). It is built with a temporary index, so your checkout is never touched. Needs a Git author/committer identity. **After the release PR is merged, merge the production branch back into the base branch**, otherwise the next release fails the ancestry (or, in squash mode, the revert) check because that commit is missing from base. |
+| `changelog.exclude` | `[]` | Regular expressions tested against each commit's first line; matching commits are dropped entirely (not counted, not in notes, no version bump). Case-sensitive, e.g. `["^chore\\(release\\)", "^Bump "]`. The plan notes how many were excluded. |
+| `changelog.hiddenTypes` | `[]` | Commit types or section keys left out of the notes (e.g. `["chore", "ci"]`). They still count for the version bump. Breaking changes are never hidden. |
+| `changelog.headings` | `{}` | Rename sections by key: `breaking feat fix perf refactor docs test build ci chore style revert other`, e.g. `{ "feat": "New Features" }`. |
+| `changelog.typeAliases` | `{}` | Map extra commit types to a section key, e.g. `{ "feature": "feat", "deps": "chore" }`. Cannot target `breaking`. |
 | `options.dryRun` | `true` | Preview only. |
 | `options.pushBranch` | `true` | Push the release branch. |
 | `options.createPullRequest` | `true` | Open a PR; requires `pushBranch`. |
@@ -122,21 +153,27 @@ Breaking Changes · Features (`feat`) · Bug Fixes (`fix`) · Performance Improv
 - Breaking changes (`feat!:`, `fix(api)!:`, or a `BREAKING CHANGE:` footer) are listed only under **Breaking Changes**, with the footer text.
 - Non-conventional and unknown-type commits go to **Other Changes**; nothing is dropped. Merge commits are skipped unless `changelog.includeMerges` is true.
 
+## Versioning
+
+Each release suggests the next version. The current version is the highest `<tagPrefix>X.Y.Z` tag reachable from the production branch; pre-release and other tags are ignored. Any breaking change bumps the major part, any `feat` the minor part, anything else the patch part. With no tag yet, `release.initialVersion` is used and the plan notes it (run `git fetch --tags` if the remote has tags your clone lacks). A breaking change on `0.x` goes to `1.0.0`, as in semantic-release. The plan prints `Version: v1.2.3 -> v1.3.0 (minor)`, the title can use `{version}`, and the PR body starts with a hidden `<!-- release-cli:version=1.3.0 -->` line that `publish` reads.
+
 ## Release workflow
 
 1. Parse arguments, load and validate config (CLI overrides applied first).
 2. Verify the Git repository and (optionally) a clean working tree.
-3. Verify the remote, and `gh` installation/authentication/repository when a PR is requested.
+3. Verify the remote, and `gh` installation/authentication/repository when a PR is requested. Check that every configured label exists and every reviewer/assignee can be assigned in the repository.
 4. Fetch the remote (real runs only).
 5. Resolve `<remote>/<base>` and `<remote>/<production>`; confirm both exist on the remote and match local tracking refs.
 6. Resolve the cutoff: `--commit` (validated hex, must exist) or the latest base commit. It is printed.
 7. Validate ancestry (below), compute the range, generate notes and the branch name; check the branch is free locally and remotely.
 8. Print the full plan. Stop here in dry-run.
 9. Ask for confirmation (or `--yes`).
-10. `git branch --no-track <branch> <cutoff>`, then `git push --set-upstream <remote> refs/heads/<branch>:refs/heads/<branch>`, then `gh pr create`.
+10. `git branch --no-track <branch> <cutoff>`, then `git push --no-follow-tags --set-upstream <remote> refs/heads/<branch>:refs/heads/<branch>` (only the branch, even with `push.followTags`), then `gh pr create`.
 11. Print a summary and the PR URL.
 
-The release branch is created **without switching** your current branch (`git branch`, not `git switch -c`), so your checkout and working tree are never disturbed. It points at exactly the cutoff commit.
+With `changelog.file` set, step 10 first creates the `chore(release): <tag>` commit on top of the cutoff and points the branch at it instead of the cutoff.
+
+The release branch is created **without switching** your current branch (`git branch`, not `git switch -c`), so your checkout and working tree are never disturbed. It points at exactly the cutoff commit (or, with `changelog.file`, at the changelog commit on top of it).
 
 ## Safety model
 
@@ -146,8 +183,9 @@ The release branch is created **without switching** your current branch (`git br
 - **Detached HEAD** is fine, since no branch switch happens; it is noted in the plan.
 - **No overwrites:** an existing local or remote branch with the generated name aborts the run. Pushes never force.
 - **Empty range:** previewable, but a real run refuses ("Nothing to release").
-- **Pull requests:** an existing open PR for the same head/base is reported and reused (no duplicate). A merged PR for the head aborts; a closed one produces a warning and a new PR. PR bodies are passed through a private temp file that is always removed. PRs are never merged and branches never deleted.
-- **Partial failures:** if the branch exists but a later step fails, the error names the failed step and lists what was left in place. Nothing is rolled back automatically.
+- **PR preflight:** labels, reviewers and assignees are checked with `gh` before anything is created, so a typo cannot fail `gh pr create` after the branch is pushed. Labels match case-insensitively; team reviewers (`org/team`) are not verified and are noted; a reviewer who is the PR author (the `gh` user) is dropped with a note, since GitHub rejects that request. In dry-run a failing check becomes a note.
+- **Pull requests:** an existing open PR for the same head/base is reported and reused (no duplicate). A merged PR for the head aborts; a closed one produces a warning and a new PR. PR bodies are passed through a private temp file that is always removed. Release notes longer than GitHub's PR body limit are cut at a line boundary (about 60,000 characters) with a footer saying how many lines were left out, and the plan notes it. PRs are never merged and branches never deleted.
+- **Partial failures:** if the branch exists but a later step fails, the error names the failed step, lists what was left in place, and prints the exact commands to delete it (`git branch -D <branch>`, plus `git push <remote> --delete refs/heads/<branch>` when it was pushed). Nothing is rolled back automatically.
 - Processes are spawned with argument arrays (no shell), with timeouts; config never holds secrets.
 
 ## Troubleshooting
@@ -163,7 +201,8 @@ The release branch is created **without switching** your current branch (`git br
 | `already exists locally/on remote` | Branch names are per-second; retry, or change prefix/format. |
 | `GitHub CLI is not authenticated` | `gh auth login`. |
 | `gh ... could not resolve this repository` | Ensure the remote is on GitHub; with several remotes run `gh repo set-default`. |
-| Label/reviewer error after push | The branch stays pushed; create the PR manually or fix the label and re-run (a new branch is cut). |
+| `Missing labels: ...` / `unknown users: ...` | Create the label (`gh label create <name>`) or fix `pullRequest.labels` / `reviewers` / `assignees`. Nothing was created. |
+| `gh pr create` fails after push | The branch stays pushed (the error lists it). Fix the cause, then create the PR manually or re-run (a new branch is cut). |
 | `Confirmation required but no interactive terminal` | Pass `--yes`. |
 | Config error exit code `2` | See the listed property paths. |
 

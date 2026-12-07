@@ -17,10 +17,13 @@ export const CATEGORIES = [
 
 export const OTHER_KEY = 'other';
 export const BREAKING_KEY = 'breaking';
+export const CATEGORY_KEYS = CATEGORIES.map((c) => c.key);
 
-export function categoryKeyForType(type) {
+/** Section key for a commit type. `aliases` maps extra types (any case) to section keys. */
+export function categoryKeyForType(type, aliases = {}) {
   if (!type) return OTHER_KEY;
   const t = type.toLowerCase();
+  for (const [alias, key] of Object.entries(aliases)) if (alias.toLowerCase() === t) return key;
   const found = CATEGORIES.find((c) => c.types.includes(t));
   return found ? found.key : OTHER_KEY;
 }

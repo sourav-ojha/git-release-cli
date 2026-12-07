@@ -40,7 +40,7 @@ export async function isAncestor(git, ancestor, descendant) {
  * Uses unit/record separators so subjects and bodies can contain anything.
  */
 export async function listCommitsInRange(git, from, to, { includeMerges = false } = {}) {
-  const args = ['log', `--format=%H${FIELD}%h${FIELD}%an${FIELD}%B${RECORD}`];
+  const args = ['log', `--format=%H${FIELD}%h${FIELD}%an${FIELD}%ct${FIELD}%B${RECORD}`];
   if (!includeMerges) args.push('--no-merges');
   args.push(`${from}..${to}`);
   const out = await git.exec(args);
@@ -49,8 +49,8 @@ export async function listCommitsInRange(git, from, to, { includeMerges = false 
     .map((rec) => rec.replace(/^\n/, ''))
     .filter((rec) => rec.trim() !== '')
     .map((rec) => {
-      const [hash, shortHash, author, ...rest] = rec.split(FIELD);
-      return { hash, shortHash, author, message: rest.join(FIELD).trim() };
+      const [hash, shortHash, author, committedAt, ...rest] = rec.split(FIELD);
+      return { hash, shortHash, author, committedAt: Number(committedAt), message: rest.join(FIELD).trim() };
     });
 }
 
@@ -77,8 +77,19 @@ export async function changedBlobs(git, from, to) {
   return map;
 }
 
-/** Full messages of commits reachable from `to` but not `from`. */
-export async function listMessages(git, from, to) {
-  const out = await git.exec(['log', `--format=%B${RECORD}`, `${from}..${to}`]);
-  return out.split(RECORD).map((m) => m.trim()).filter(Boolean);
+/**
+ * Messages and committer times (unix seconds) of commits reachable from `ref` that were
+ * committed at or after `since` (unix seconds).
+ * @returns {Promise<{message: string, committedAt: number}[]>}
+ */
+export async function listCommitMessagesSince(git, ref, since) {
+  const out = await git.exec(['log', `--since=@${since}`, `--format=%ct${FIELD}%B${RECORD}`, ref, '--']);
+  return out
+    .split(RECORD)
+    .map((rec) => rec.replace(/^\n/, ''))
+    .filter((rec) => rec.trim() !== '')
+    .map((rec) => {
+      const [committedAt, ...rest] = rec.split(FIELD);
+      return { committedAt: Number(committedAt), message: rest.join(FIELD).trim() };
+    });
 }

@@ -7,6 +7,9 @@ export const STARTER_CONFIG = {
     branchPrefix: 'release',
     branchTimestampFormat: 'YYYYMMDD-HHmmss',
     productionMergeStyle: 'merge',
+    timezone: 'local',
+    tagPrefix: 'v',
+    initialVersion: '0.1.0',
   },
   pullRequest: {
     title: 'Release: {date}',
@@ -23,6 +26,12 @@ export const STARTER_CONFIG = {
   },
   changelog: {
     includeMerges: false,
+    links: true,
+    file: null,
+    exclude: [],
+    hiddenTypes: [],
+    headings: {},
+    typeAliases: {},
   },
   options: {
     dryRun: true,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCommit } from '../../src/changelog/parser.js';
 import { generateChangelog, EMPTY_NOTES } from '../../src/changelog/generator.js';
 import { categorize } from '../../src/changelog/categorizer.js';
+import { buildPullRequestBody, MAX_PR_BODY } from '../../src/release/release-summary.js';
 
 let n = 0;
 const raw = (message, author = 'Ann') => {
@@ -75,5 +76,92 @@ describe('categorize / generateChangelog', () => {
     expect(r.markdown).toBe(EMPTY_NOTES);
     expect(r.sections).toEqual([]);
     expect(categorize([])).toEqual([]);
+  });
+});
+
+describe('buildPullRequestBody', () => {
+  const meta = { branch: 'release/x', base: 'dev', production: 'main', cutoff: 'a'.repeat(40), commitCount: 3 };
+  const FOOTER = /_Release notes truncated: \d+ of \d+ lines omitted to fit GitHub's pull request size limit\._$/;
+
+  it('returns the body untouched under the limit', () => {
+    const { body, truncated } = buildPullRequestBody({ ...meta, markdown: '## Features\n\n- one' });
+    expect(truncated).toBe(false);
+    expect(body).toContain('- one');
+    expect(body).not.toMatch(/truncated/);
+  });
+
+  it('truncates at a line boundary with a footer', () => {
+    const lines = Array.from({ length: 50 }, (_, i) => `- item ${String(i).padStart(12, '0')}`);
+    const { body, truncated } = buildPullRequestBody({ ...meta, markdown: lines.join('\n') }, { maxLength: 400 });
+    expect(truncated).toBe(true);
+    expect(body.length).toBeLessThanOrEqual(400);
+    expect(body).toMatch(FOOTER);
+    const kept = body.split('\n').filter((l) => l.startsWith('- item'));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const l of kept) expect(lines).toContain(l);
+  });
+
+  it('fits even when one line exceeds the budget', () => {
+    const { body, truncated } = buildPullRequestBody({ ...meta, markdown: 'x'.repeat(1000) }, { maxLength: 300 });
+    expect(truncated).toBe(true);
+    expect(body.length).toBeLessThanOrEqual(300);
+    expect(body).toContain('1 of 1 lines omitted');
+  });
+
+  it('defaults to a limit below GitHub\'s 65,536 characters', () => {
+    expect(MAX_PR_BODY).toBeLessThan(65536);
+    const big = Array.from({ length: 5000 }, (_, i) => `- commit number ${i} with a reasonably long subject line here`).join('\n');
+    expect(buildPullRequestBody({ ...meta, markdown: big }).body.length).toBeLessThanOrEqual(MAX_PR_BODY);
+  });
+});
+
+describe('changelog options', () => {
+  const headings = (r) => r.sections.map((s) => s.heading);
+  it('maps aliased types into an existing section', () => {
+    const r = generateChangelog([raw('feature: new thing'), raw('bugfix: crash')], { typeAliases: { feature: 'feat', bugfix: 'fix' } });
+    expect(headings(r)).toEqual(['Features', 'Bug Fixes']);
+  });
+  it('renames a heading', () => {
+    const r = generateChangelog([raw('feat: x')], { headings: { feat: 'New Stuff' } });
+    expect(r.markdown).toMatch(/^## New Stuff\n/);
+  });
+  it('hides types but never breaking ones, and keeps hidden commits for versioning', () => {
+    const r = generateChangelog([raw('chore: deps'), raw('chore!: drop node 18'), raw('ci: tweak'), raw('fix: y')], { hiddenTypes: ['chore', 'ci'] });
+    expect(headings(r)).toEqual(['Breaking Changes', 'Bug Fixes']);
+    expect(r.markdown).toContain('Drop node 18');
+    expect(r.markdown).not.toContain('Deps');
+    expect(r.commits).toHaveLength(4);
+  });
+  it('hides by resolved section key, so aliases are hidden too', () => {
+    const r = generateChangelog([raw('deps: bump'), raw('fix: y')], { typeAliases: { deps: 'chore' }, hiddenTypes: ['chore'] });
+    expect(headings(r)).toEqual(['Bug Fixes']);
+  });
+  it('excludes by header regex and reports the count', () => {
+    const r = generateChangelog([raw('chore(release): v1.2.0'), raw('Bump lodash from 1 to 2'), raw('feat: z')], { exclude: ['^chore\\(release\\)', '^Bump '] });
+    expect(r.excluded).toBe(2);
+    expect(r.commits).toHaveLength(1);
+    expect(headings(r)).toEqual(['Features']);
+  });
+  it('shows the empty note when every commit is hidden', () => {
+    const r = generateChangelog([raw('chore: deps')], { hiddenTypes: ['chore'] });
+    expect(r.markdown).toBe(EMPTY_NOTES);
+    expect(r.commits).toHaveLength(1);
+  });
+});
+
+describe('links', () => {
+  const repoUrl = 'https://github.com/o/r';
+  it('links hashes and issue refs when repoUrl is set', () => {
+    const c = raw('fix: crash (#42)');
+    const md = generateChangelog([c], { repoUrl }).markdown;
+    expect(md).toContain(`Crash ([#42](${repoUrl}/issues/42)) ([${c.shortHash}](${repoUrl}/commit/${c.hash}))`);
+  });
+  it('leaves output unchanged without repoUrl', () => {
+    const c = raw('fix: crash (#42)');
+    expect(generateChangelog([c]).markdown).toBe(`## Bug Fixes\n\n- Crash (#42) (${c.shortHash})`);
+  });
+  it('does not link #123 inside a word or a longer token', () => {
+    const md = generateChangelog([raw('fix: abc#12 and #7x and #9')], { repoUrl }).markdown;
+    expect(md).toContain('Abc#12 and #7x and [#9](https://github.com/o/r/issues/9)');
   });
 });

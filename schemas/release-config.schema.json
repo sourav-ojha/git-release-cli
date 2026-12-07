@@ -39,6 +39,25 @@
             "merge",
             "squash"
           ]
+        },
+        "timezone": {
+          "default": "local",
+          "type": "string",
+          "enum": [
+            "local",
+            "utc"
+          ]
+        },
+        "tagPrefix": {
+          "default": "v",
+          "type": "string",
+          "maxLength": 50,
+          "pattern": "^[A-Za-z0-9._/-]*$"
+        },
+        "initialVersion": {
+          "default": "0.1.0",
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
         }
       },
       "required": [
@@ -126,6 +145,97 @@
         "includeMerges": {
           "default": false,
           "type": "boolean"
+        },
+        "links": {
+          "default": true,
+          "type": "boolean"
+        },
+        "file": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9._/-]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exclude": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "hiddenTypes": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "headings": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "enum": [
+              "breaking",
+              "feat",
+              "fix",
+              "perf",
+              "refactor",
+              "docs",
+              "test",
+              "build",
+              "ci",
+              "chore",
+              "style",
+              "revert",
+              "other"
+            ]
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "typeAliases": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "feat",
+              "fix",
+              "perf",
+              "refactor",
+              "docs",
+              "test",
+              "build",
+              "ci",
+              "chore",
+              "style",
+              "revert",
+              "other"
+            ]
+          }
         }
       },
       "additionalProperties": false

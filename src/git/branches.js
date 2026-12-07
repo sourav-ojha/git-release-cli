@@ -49,7 +49,7 @@ export async function createBranchAt(git, name, sha) {
   await git.exec(['branch', '--no-track', name, sha]);
 }
 
-/** Push a new branch. Never forces; a non-fast-forward is rejected by git. */
+/** Push a new branch only (--no-follow-tags overrides push.followTags). Never forces. */
 export async function pushBranch(git, remote, name) {
-  await git.exec(['push', '--set-upstream', remote, `${headRef(name)}:${headRef(name)}`], { timeout: 300_000 });
+  await git.exec(['push', '--no-follow-tags', '--set-upstream', remote, `${headRef(name)}:${headRef(name)}`], { timeout: 300_000 });
 }

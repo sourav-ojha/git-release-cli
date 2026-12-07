@@ -1,18 +1,25 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { generateChangelog } from '../changelog/generator.js';
 import {
   assertValidBranchName, createBranchAt, pushBranch, remoteBranchSha, resolveRefSha, trackingRef,
 } from '../git/branches.js';
-import { listCommitsInRange, listMessages, resolveCommitHash } from '../git/commits.js';
+import { listCommitMessagesSince, listCommitsInRange, resolveCommitHash } from '../git/commits.js';
 import { GitClient } from '../git/client.js';
+import { repoWebUrl } from '../git/remote-url.js';
 import {
   assertRemoteExists, currentBranch, fetchRemote, isShallowRepository, isWorkingTreeClean, resolveRepositoryRoot,
 } from '../git/repository.js';
 import { assertCutoffInBase, assertNoProductionRegression, assertProductionIsAncestor } from '../git/validation.js';
 import { GitHubClient } from '../github/client.js';
+import { assertPullRequestTargets } from '../github/preflight.js';
 import { ensurePullRequest, renderTitle } from '../github/pull-request.js';
 import { createNullLogger } from '../utils/logger.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
 import { assertBranchAvailable, generateBranchName } from './release-branch.js';
+import { createFileCommit, formatSection, insertSection, readFileAt } from './changelog-file.js';
+import { filterReleasedCommits } from './released-commits.js';
+import { bumpFor, latestVersionTag, nextVersion } from './version.js';
 import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-summary.js';
 
 /**
@@ -28,7 +35,7 @@ import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-
  * @param {Date} [p.now]
  */
 export async function runRelease({
-  config, cwd, commit, logger = createNullLogger(), confirm, yes = false, now = new Date(), runner, github,
+  config, cwd, commit, logger = createNullLogger(), confirm, yes = false, now = new Date(), runner, github, notesFile,
 }) {
   const dryRun = config.options.dryRun;
   const { remote } = config.git;
@@ -65,15 +72,22 @@ export async function runRelease({
     await assertRemoteExists(git, remote);
     let gh = github;
     let ghRepo;
+    let reviewers = config.pullRequest.reviewers;
     if (config.options.createPullRequest) {
       gh ??= new GitHubClient({ cwd: repoRoot, runner, logger });
       try {
         await gh.assertInstalled();
         await gh.assertAuthenticated();
-        if (!dryRun) ghRepo = await gh.resolveRepository();
+        ghRepo = await gh.resolveRepository();
+        const pr = config.pullRequest;
+        const preflight = await assertPullRequestTargets(gh, {
+          repo: ghRepo, labels: pr.labels, reviewers: pr.reviewers, assignees: pr.assignees,
+        });
+        notes.push(...preflight.warnings);
+        reviewers = preflight.reviewers;
       } catch (e) {
         if (!dryRun) throw e;
-        notes.push(`GitHub CLI check would fail in a real run: ${e.message}`);
+        notes.push(`PR preflight would fail in a real run: ${e.message}`);
       }
     }
 
@@ -137,26 +151,47 @@ export async function runRelease({
     at('validate ancestry');
     await assertCutoffInBase(git, { cutoff, baseRef, baseName: baseBranch, shallow });
     const squash = config.release.productionMergeStyle === 'squash';
-    let alreadyReleased = new Set();
     if (squash) {
       const check = await assertNoProductionRegression(git, { productionSha, cutoff, productionName: productionBranch, shallow });
       notes.push(...check.warnings);
-      alreadyReleased = releasedHeaders(await listMessages(git, check.mergeBase, productionSha));
     } else {
       await assertProductionIsAncestor(git, { productionSha, cutoff, productionName: productionBranch, shallow });
     }
 
     at('generate release notes');
     let rawCommits = await listCommitsInRange(git, prodRef, cutoff, { includeMerges: config.changelog.includeMerges });
-    if (squash) {
-      const before = rawCommits.length;
-      rawCommits = rawCommits.filter((c) => !alreadyReleased.has(c.message.split('\n')[0].trim()));
-      if (before !== rawCommits.length) {
-        notes.push(`${before - rawCommits.length} commit(s) already listed in ${productionBranch} squash commits were left out of the notes.`);
+    if (squash && rawCommits.length) {
+      // Read production by time, not from the merge-base: once production is merged back into the
+      // base branch the merge-base is the production tip, yet the released base commits are still
+      // outside production's history. Only squashes made at or after a commit can list it.
+      const since = rawCommits.reduce((min, c) => Math.min(min, c.committedAt), Infinity);
+      const productionCommits = await listCommitMessagesSince(git, productionSha, since);
+      const { kept, omitted } = filterReleasedCommits(rawCommits, productionCommits);
+      rawCommits = kept;
+      if (omitted.length) {
+        notes.push(`${omitted.length} commit(s) already listed in ${productionBranch} squash commits were left out of the notes.`);
       }
     }
-    const { markdown } = generateChangelog(rawCommits, { includeAuthors: config.pullRequest.includeCommitAuthors });
-    if (rawCommits.length === 0) notes.push(`No commits between ${productionBranch} and the cutoff; there is nothing to release.`);
+    const { exclude, hiddenTypes, headings, typeAliases, links } = config.changelog;
+    const repoUrl = links ? await repoWebUrl(git, remote) : null;
+    const { markdown, commits: parsedCommits, excluded } = generateChangelog(rawCommits, {
+      includeAuthors: config.pullRequest.includeCommitAuthors, exclude, hiddenTypes, headings, typeAliases, repoUrl,
+    });
+    if (excluded) notes.push(`${excluded} commit(s) excluded by changelog.exclude.`);
+    const commitCount = parsedCommits.length;
+
+    at('suggest version');
+    const { tagPrefix, initialVersion } = config.release;
+    const latest = await latestVersionTag(git, prodRef, tagPrefix);
+    const bump = bumpFor(parsedCommits);
+    const next = nextVersion(latest?.version ?? null, bump, initialVersion);
+    const version = { previous: latest?.version ?? null, next, bump, tag: `${tagPrefix}${next}` };
+    if (!latest) {
+      notes.push(`No ${tagPrefix}X.Y.Z tag is reachable from ${remote}/${productionBranch}, so ${version.tag} is suggested. If the remote has version tags, run "git fetch --tags".`);
+    }
+    const allExcluded = commitCount === 0 && excluded > 0;
+    if (allExcluded) notes.push(`All ${excluded} commit(s) after ${productionBranch} were excluded by changelog.exclude; there is nothing to release.`);
+    else if (commitCount === 0) notes.push(`No commits between ${productionBranch} and the cutoff; there is nothing to release.`);
 
     at('generate release branch name');
     const branch = generateBranchName(config.release, now);
@@ -164,24 +199,43 @@ export async function runRelease({
     const availability = await assertBranchAvailable(git, remote, branch, { tolerateRemoteFailure: dryRun });
     if (availability.warning) notes.push(availability.warning);
 
-    const title = renderTitle(config.pullRequest.title, { date: now, branch, commit: cutoff.slice(0, 7) });
-    const body = buildPullRequestBody({
-      branch, base: baseBranch, production: productionBranch, cutoff, commitCount: rawCommits.length, markdown,
+    const title = renderTitle(config.pullRequest.title, {
+      date: now, branch, commit: cutoff.slice(0, 7), version: version.tag, utc: config.release.timezone === 'utc',
     });
+    const changelogFile = config.changelog.file;
+    const changelogCommitMessage = `chore(release): ${version.tag}`;
+    if (changelogFile) {
+      notes.push(`After merging, merge ${productionBranch} back into ${baseBranch}: the ${changelogFile} commit exists only on the release branch, and the next release requires it in ${baseBranch}.`);
+    }
+    const { body, truncated } = buildPullRequestBody({
+      branch, base: baseBranch, production: productionBranch, cutoff, commitCount, markdown, version,
+    });
+    if (truncated) notes.push("PR description truncated to fit GitHub's limit; use --notes-file for the full notes.");
     const plan = {
-      config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount: rawCommits.length,
-      branch, title, body, dryRun, notes,
+      config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount,
+      branch, title, body, dryRun, notes, reviewers, version, changelogFile, changelogCommitMessage,
     };
 
     at('display plan');
     logger.plain(formatPlan(plan));
+    if (notesFile) {
+      at('write notes file');
+      await mkdir(path.dirname(notesFile), { recursive: true });
+      await writeFile(notesFile, `${markdown}\n`);
+      logger.success(`Wrote release notes to ${notesFile}`);
+    }
     if (dryRun) {
       logger.plain('');
-      logger.success('Dry run complete. Nothing was created, switched, pushed or modified.');
-      return { dryRun: true, plan, branch, cutoff, notes: markdown };
+      logger.success(`Dry run complete. Nothing was created, switched, pushed or modified${notesFile ? ' (apart from the notes file)' : ''}.`);
+      return { dryRun: true, plan, branch, cutoff, version, notes: markdown, notesFile };
     }
 
-    if (rawCommits.length === 0) {
+    if (allExcluded) {
+      throw new SafetyError(`Nothing to release: all ${excluded} commit(s) after ${productionBranch} were excluded by changelog.exclude.`, {
+        hint: 'Check the changelog.exclude patterns, or wait for commits that should be released.',
+      });
+    }
+    if (commitCount === 0) {
       throw new SafetyError(`Nothing to release: ${productionBranch} already contains the cutoff commit.`, {
         hint: 'Pick a later --commit or wait for new commits on the base branch.',
       });
@@ -193,13 +247,28 @@ export async function runRelease({
       if (!ok) throw new UserAbortError();
     }
 
-    at('create release branch');
-    await createBranchAt(git, branch, cutoff);
-    state.branchCreated = true;
-    if ((await resolveRefSha(git, `refs/heads/${branch}`)) !== cutoff) {
-      throw new ReleaseError(`Branch ${branch} was created but does not point at the cutoff ${cutoff}.`);
+    let head = cutoff;
+    if (changelogFile) {
+      at('create changelog commit');
+      const current = await readFileAt(git, cutoff, changelogFile);
+      const section = formatSection({ tag: version.tag, date: now, utc: config.release.timezone === 'utc', markdown });
+      head = await createFileCommit(git, {
+        parent: cutoff,
+        file: changelogFile,
+        content: insertSection(current?.content ?? null, section),
+        mode: current?.mode,
+        message: changelogCommitMessage,
+      });
+      logger.success(`Created ${changelogCommitMessage} (${head.slice(0, 12)}) on top of the cutoff`);
     }
-    logger.success(`Created local branch ${branch} at ${cutoff.slice(0, 12)}`);
+
+    at('create release branch');
+    await createBranchAt(git, branch, head);
+    state.branchCreated = true;
+    if ((await resolveRefSha(git, `refs/heads/${branch}`)) !== head) {
+      throw new ReleaseError(`Branch ${branch} was created but does not point at ${head}.`);
+    }
+    logger.success(`Created local branch ${branch} at ${head.slice(0, 12)}`);
 
     let pullRequest = null;
     if (config.options.pushBranch) {
@@ -212,15 +281,15 @@ export async function runRelease({
     if (config.options.createPullRequest) {
       at('create pull request');
       const pushedSha = await remoteBranchSha(git, remote, branch);
-      if (pushedSha !== cutoff) {
-        throw new ReleaseError(`Remote branch ${remote}/${branch} is not at the cutoff commit after push.`);
+      if (pushedSha !== head) {
+        throw new ReleaseError(`Remote branch ${remote}/${branch} is not at the release head after push.`);
       }
       pullRequest = await ensurePullRequest(
         gh,
         {
           repo: ghRepo, base: productionBranch, head: branch, title, body,
           draft: config.pullRequest.draft, labels: config.pullRequest.labels,
-          reviewers: config.pullRequest.reviewers, assignees: config.pullRequest.assignees,
+          reviewers, assignees: config.pullRequest.assignees,
         },
         { logger },
       );
@@ -230,8 +299,8 @@ export async function runRelease({
 
     at('summary');
     logger.plain('');
-    logger.plain(formatFinalSummary({ branch, cutoff, commitCount: rawCommits.length, pushed: state.pushed, pullRequest, config }));
-    return { dryRun: false, plan, branch, cutoff, pullRequest, pushed: state.pushed };
+    logger.plain(formatFinalSummary({ branch, cutoff: head, commitCount, pushed: state.pushed, pullRequest, config }));
+    return { dryRun: false, plan, branch, cutoff, head, version, pullRequest, pushed: state.pushed, notesFile };
   } catch (error) {
     throw annotate(error, step, state, config);
   }
@@ -244,19 +313,9 @@ function annotate(error, step, state, config) {
     err.partialState.push(`Local branch "${state.branch}" was created and left in place.`);
     if (state.pushed) err.partialState.push(`Branch "${state.branch}" was pushed to "${config.git.remote}" and left in place.`);
     else if (config.options.pushBranch) err.partialState.push('The branch was NOT pushed.');
+    err.partialState.push(`Delete the local branch: git branch -D ${state.branch}`);
+    if (state.pushed) err.partialState.push(`Delete the remote branch: git push ${config.git.remote} --delete refs/heads/${state.branch}`);
     err.partialState.push('Nothing was rolled back or deleted. Inspect it, then resume manually or delete the branch yourself.');
   }
   return err;
-}
-
-/** Header lines (subjects) mentioned in production-only commits: squash messages list their contents. */
-export function releasedHeaders(messages) {
-  const set = new Set();
-  for (const message of messages) {
-    for (const line of message.split('\n')) {
-      const t = line.replace(/^\s*[*-]\s+/, '').trim();
-      if (t) set.add(t);
-    }
-  }
-  return set;
 }

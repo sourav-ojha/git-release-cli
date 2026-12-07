@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { BREAKING_KEY, CATEGORY_KEYS } from '../constants/categories.js';
 import { TIMESTAMP_TOKEN_PATTERN } from '../utils/date.js';
 
-export const TITLE_PLACEHOLDERS = ['date', 'branch', 'commit'];
+export const TITLE_PLACEHOLDERS = ['date', 'branch', 'commit', 'version'];
 
 const SAFE_REF = /^[A-Za-z0-9._/-]+$/;
 
@@ -52,6 +53,17 @@ const releaseSchema = z
     branchPrefix: refName('branchPrefix').default('release'),
     branchTimestampFormat: timestampFormat.default('YYYYMMDD-HHmmss'),
     productionMergeStyle: z.enum(['merge', 'squash']).default('merge'),
+    timezone: z.enum(['local', 'utc']).default('local'),
+    tagPrefix: z
+      .string()
+      .max(50)
+      .regex(/^[A-Za-z0-9._/-]*$/, 'tagPrefix may only contain letters, digits, ".", "_", "-" and "/"')
+      .refine((v) => !v.startsWith('-') && !v.startsWith('/'), { message: 'tagPrefix must not start with "-" or "/"' })
+      .default('v'),
+    initialVersion: z
+      .string()
+      .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, 'initialVersion must be a version like 0.1.0')
+      .default('0.1.0'),
   })
   .strict();
 
@@ -74,9 +86,35 @@ const gitSchema = z
   })
   .strict();
 
+const isRegex = (source) => {
+  try {
+    new RegExp(source);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const commitType = z.string().min(1).max(50).regex(/^[A-Za-z0-9_-]+$/, 'commit types may only contain letters, digits, "_" and "-"');
+
 const changelogSchema = z
   .object({
     includeMerges: z.boolean().default(false),
+    links: z.boolean().default(true),
+    file: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[A-Za-z0-9._/-]+$/, 'changelog.file may only contain letters, digits, ".", "_", "-" and "/"')
+      .refine((v) => !v.startsWith('/') && !v.startsWith('-') && !v.endsWith('/') && !v.split('/').includes('..'), {
+        message: 'changelog.file must be a relative path inside the repository',
+      })
+      .nullable()
+      .default(null),
+    exclude: z.array(z.string().min(1).max(500).refine(isRegex, 'is not a valid regular expression')).default([]),
+    hiddenTypes: z.array(commitType.refine((t) => t.toLowerCase() !== BREAKING_KEY, 'breaking changes cannot be hidden')).default([]),
+    headings: z.partialRecord(z.enum(CATEGORY_KEYS), z.string().min(1).max(100)).default({}),
+    typeAliases: z.record(commitType, z.enum(CATEGORY_KEYS.filter((k) => k !== BREAKING_KEY))).default({}),
   })
   .strict();
 
