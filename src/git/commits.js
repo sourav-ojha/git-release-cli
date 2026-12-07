@@ -78,11 +78,12 @@ export async function changedBlobs(git, from, to) {
 }
 
 /**
- * Messages and committer times (unix seconds) of commits reachable from `to` but not `from`.
+ * Messages and committer times (unix seconds) of commits reachable from `ref` that were
+ * committed at or after `since` (unix seconds).
  * @returns {Promise<{message: string, committedAt: number}[]>}
  */
-export async function listCommitMessages(git, from, to) {
-  const out = await git.exec(['log', `--format=%ct${FIELD}%B${RECORD}`, `${from}..${to}`]);
+export async function listCommitMessagesSince(git, ref, since) {
+  const out = await git.exec(['log', `--since=@${since}`, `--format=%ct${FIELD}%B${RECORD}`, ref, '--']);
   return out
     .split(RECORD)
     .map((rec) => rec.replace(/^\n/, ''))

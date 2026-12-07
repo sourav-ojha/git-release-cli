@@ -20,7 +20,7 @@ import { parseVersionMarker, VERSION_MARKER } from './version.js';
  * @param {object} p.config   validated effective config
  * @param {string} p.cwd      directory inside the target repository
  * @param {number} [p.pr]     publish this PR instead of the latest merged release PR
- * @returns {Promise<{dryRun: boolean, tag: string, sha: string, pullRequest: {number: number, url: string}, releaseUrl?: string}>}
+ * @returns {Promise<{dryRun: boolean, version: string, tag: string, sha: string, notes: string[], pullRequest: {number: number, url: string, author: string|null}, releaseUrl?: string}>}
  */
 export async function runPublish({
   config, cwd, pr, logger = createNullLogger(), confirm, yes = false, runner, github,
@@ -101,11 +101,11 @@ export async function runPublish({
     const releaseNotes = pullRequest.body.replace(new RegExp(`${VERSION_MARKER.source}\\r?\\n?`), '').trim();
     at('display plan');
     logger.plain(formatPublishPlan({ dryRun, repo, pullRequest, tag, sha, remote, notes }));
-    const summary = { tag, sha, pullRequest: { number: pullRequest.number, url: pullRequest.url, author: pullRequest.author?.login ?? null } };
+    const summary = { version, tag, sha, notes, pullRequest: { number: pullRequest.number, url: pullRequest.url, author: pullRequest.author?.login ?? null } };
     if (dryRun) {
       logger.plain('');
       logger.success('Dry run complete. No tag or release was created.');
-      return { dryRun: true, ...summary, notes };
+      return { dryRun: true, ...summary };
     }
 
     at('confirm');

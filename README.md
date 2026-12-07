@@ -63,7 +63,7 @@ release-cli release --config ./release.config.json \
 
 **Configuration lookup:** without `--config`, `release`, `publish` and `config` use `release.config.json` at the root of the repository (`-C` or the current directory) and print which file they used. No other directory or file name is searched; outside a repository `--config` is required.
 
-**`--json`** (`release`, `publish`): all human output goes to stderr and stdout gets exactly one JSON line. `release`: `{ ok, dryRun, branch, cutoff, commitCount, version, title, pushed, pullRequest, notesFile }`. `publish`: `{ ok, dryRun, tag, sha, pullRequestUrl, releaseUrl }`. On failure: `{ ok: false, error, step, hint, partialState }`, with the usual exit code.
+**`--json`** (`release`, `publish`): all human output goes to stderr and stdout gets exactly one JSON line. `release`: `{ ok, dryRun, branch, cutoff, head, commitCount, version, title, pushed, pullRequest, notesFile, warnings }` (`head` is the branch tip: the cutoff, or the `changelog.file` commit on top of it). `publish`: `{ ok, dryRun, version, tag, sha, pullRequestNumber, pullRequestUrl, releaseUrl, warnings }`. `warnings` holds the plan's notes, such as a PR preflight that would fail in a real run. On failure: `{ ok: false, error, step, hint, partialState }`, with the usual exit code.
 
 `publish` options: `--config <path>`, `--pr <number>` (default: the most recently merged `<branchPrefix>/*` PR into the production branch), `--dry-run`, `--no-dry-run`, `-y/--yes`, `-C/--cwd <path>`, `--json`, `--verbose`. Only pull requests from a `<branchPrefix>/*` branch in the same repository qualify (fork PRs are refused, since their author can edit the description after the merge); the plan shows the PR author. It reads the version from the hidden marker that `release` writes into the PR description, checks that the PR's merge commit is on the production branch and that the tag exists neither locally nor on the remote, then runs `git tag --annotate`, pushes only that tag (never forced), and runs `gh release create <tag> --verify-tag` with the PR description (minus the marker) as notes. It needs a Git committer identity for the annotated tag. If a later step fails, the error lists the tag left behind and the commands to delete it.
 
@@ -72,9 +72,11 @@ release-cli release --config ./release.config.json \
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }          # full history: ancestry checks fail closed on shallow clones
-- run: npx @souravojha/git-release-cli release --no-dry-run --yes --json --notes-file notes.md > release.json
+- run: npx @souravojha/git-release-cli release --no-dry-run --yes --json --notes-file "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/release.json"
   env: { GH_TOKEN: ${{ secrets.RELEASE_TOKEN }} }
 ```
+
+Write output files outside the checkout (here `$RUNNER_TEMP`): an untracked file in the repository fails the clean-working-tree check.
 
 Set `release.timezone` to `utc` so branch names do not depend on the runner's zone.
 
@@ -171,7 +173,7 @@ Each release suggests the next version. The current version is the highest `<tag
 
 With `changelog.file` set, step 10 first creates the `chore(release): <tag>` commit on top of the cutoff and points the branch at it instead of the cutoff.
 
-The release branch is created **without switching** your current branch (`git branch`, not `git switch -c`), so your checkout and working tree are never disturbed. It points at exactly the cutoff commit.
+The release branch is created **without switching** your current branch (`git branch`, not `git switch -c`), so your checkout and working tree are never disturbed. It points at exactly the cutoff commit (or, with `changelog.file`, at the changelog commit on top of it).
 
 ## Safety model
 

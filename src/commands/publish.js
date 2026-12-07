@@ -18,9 +18,12 @@ export function publishJson(result) {
   return {
     ok: true,
     dryRun: result.dryRun,
+    version: result.version,
     tag: result.tag,
     sha: result.sha,
+    pullRequestNumber: result.pullRequest.number,
     pullRequestUrl: result.pullRequest.url,
     releaseUrl: result.releaseUrl ?? null,
+    warnings: result.notes ?? [],
   };
 }

@@ -34,11 +34,13 @@ export function releaseJson(result) {
     dryRun: result.dryRun,
     branch: result.branch,
     cutoff: result.cutoff,
+    head: result.head ?? result.cutoff,
     commitCount: result.plan.commitCount,
     version: result.version,
     title: result.plan.title,
     pushed: Boolean(result.pushed),
     pullRequest: result.pullRequest ?? null,
     notesFile: result.notesFile ?? null,
+    warnings: result.plan.notes ?? [],
   };
 }

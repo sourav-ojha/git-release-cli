@@ -498,6 +498,19 @@ describe('squash-merged production (productionMergeStyle: squash)', () => {
     expect(result.plan.body).toContain('Typo');
   });
 
+  it('still omits released commits after production is merged back into base', async () => {
+    fx.commit('feat: released one');
+    fx.pushDev();
+    squashReleaseOfDev(['feat: released one']);
+    fx.git('merge', '-q', '--no-ff', '-m', 'Merge main into dev', 'main');
+    fx.commit('fix: two');
+    fx.pushDev();
+    const result = await release({ ...squashCfg });
+    expect(result.plan.commitCount).toBe(1);
+    expect(result.plan.body).toContain('Two');
+    expect(result.plan.body).not.toContain('Released one');
+  });
+
   it('rejects when the release would revert a production-only change', async () => {
     fx.commit('feat: on dev');
     fx.pushDev();

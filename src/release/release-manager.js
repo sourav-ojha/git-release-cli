@@ -4,7 +4,7 @@ import { generateChangelog } from '../changelog/generator.js';
 import {
   assertValidBranchName, createBranchAt, pushBranch, remoteBranchSha, resolveRefSha, trackingRef,
 } from '../git/branches.js';
-import { listCommitMessages, listCommitsInRange, resolveCommitHash } from '../git/commits.js';
+import { listCommitMessagesSince, listCommitsInRange, resolveCommitHash } from '../git/commits.js';
 import { GitClient } from '../git/client.js';
 import { repoWebUrl } from '../git/remote-url.js';
 import {
@@ -151,18 +151,21 @@ export async function runRelease({
     at('validate ancestry');
     await assertCutoffInBase(git, { cutoff, baseRef, baseName: baseBranch, shallow });
     const squash = config.release.productionMergeStyle === 'squash';
-    let productionCommits = [];
     if (squash) {
       const check = await assertNoProductionRegression(git, { productionSha, cutoff, productionName: productionBranch, shallow });
       notes.push(...check.warnings);
-      productionCommits = await listCommitMessages(git, check.mergeBase, productionSha);
     } else {
       await assertProductionIsAncestor(git, { productionSha, cutoff, productionName: productionBranch, shallow });
     }
 
     at('generate release notes');
     let rawCommits = await listCommitsInRange(git, prodRef, cutoff, { includeMerges: config.changelog.includeMerges });
-    if (squash) {
+    if (squash && rawCommits.length) {
+      // Read production by time, not from the merge-base: once production is merged back into the
+      // base branch the merge-base is the production tip, yet the released base commits are still
+      // outside production's history. Only squashes made at or after a commit can list it.
+      const since = rawCommits.reduce((min, c) => Math.min(min, c.committedAt), Infinity);
+      const productionCommits = await listCommitMessagesSince(git, productionSha, since);
       const { kept, omitted } = filterReleasedCommits(rawCommits, productionCommits);
       rawCommits = kept;
       if (omitted.length) {

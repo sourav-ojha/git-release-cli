@@ -105,6 +105,8 @@ describe('release-cli binary', () => {
     expect(out).toMatchObject({ ok: true, dryRun: true, commitCount: 1, pushed: false, pullRequest: null, notesFile: null });
     expect(out.branch).toMatch(/^release\//);
     expect(out.version).toMatchObject({ next: '0.1.0', tag: 'v0.1.0' });
+    expect(out.head).toBe(out.cutoff);
+    expect(out.warnings).toContainEqual(expect.stringMatching(/Dry-run does not fetch/));
     expect(r.stdout.trim().split('\n')).toHaveLength(1);
     expect(r.stderr).toContain('RELEASE PLAN');
   });
@@ -160,7 +162,8 @@ describe('release-cli binary', () => {
       env: { PATH: `${FAKE}${path.delimiter}${process.env.PATH}`, GH_FAKE_PR_LIST: JSON.stringify([pr]) },
     });
     expect(JSON.parse(j.stdout)).toEqual({
-      ok: true, dryRun: true, tag: 'v0.2.0', sha, pullRequestUrl: pr.url, releaseUrl: null,
+      ok: true, dryRun: true, version: '0.2.0', tag: 'v0.2.0', sha, pullRequestNumber: 5, pullRequestUrl: pr.url, releaseUrl: null,
+      warnings: [expect.stringMatching(/Dry-run does not fetch/)],
     });
   });
 
