@@ -4,10 +4,10 @@ import path from 'node:path';
 import { GitHubError } from '../utils/errors.js';
 import { formatLongDate } from '../utils/date.js';
 
-/** Replace {date}, {branch}, {commit}. Unknown placeholders are rejected by the config schema. */
-export function renderTitle(template, { date, branch, commit, utc = false }) {
-  const values = { date: formatLongDate(date, { utc }), branch, commit };
-  return template.replace(/\{(date|branch|commit)\}/g, (_m, key) => values[key]);
+/** Replace {date}, {branch}, {commit}, {version}. Unknown placeholders are rejected by the config schema. */
+export function renderTitle(template, { date, branch, commit, version = '', utc = false }) {
+  const values = { date: formatLongDate(date, { utc }), branch, commit, version };
+  return template.replace(/\{(date|branch|commit|version)\}/g, (_m, key) => values[key]);
 }
 
 /** Build `gh pr create` arguments (pure; no shell strings). */

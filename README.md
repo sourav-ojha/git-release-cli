@@ -82,7 +82,7 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 
 ```json
 {
-  "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge", "timezone": "local" },
+  "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge", "timezone": "local", "tagPrefix": "v", "initialVersion": "0.1.0" },
   "pullRequest": { "title": "Release: {date}", "draft": false, "labels": ["release"], "reviewers": [], "assignees": [], "includeCommitAuthors": false },
   "git": { "remote": "origin", "fetchBeforeRelease": true, "requireCleanWorkingTree": true },
   "changelog": { "includeMerges": false },
@@ -98,7 +98,9 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `release.branchTimestampFormat` | `YYYYMMDD-HHmmss` | Tokens `YYYY MM DD HH mm ss` (in `release.timezone`); separators `- _ .`; must include `YYYY`, `MM`, `DD`. |
 | `release.productionMergeStyle` | `merge` | `merge`: production must be an ancestor of the cutoff. `squash`: for repos whose release PRs are squash-merged into production (production is never an ancestor of base). Ancestry is replaced by a content check (abort if the release would revert a production-only change) and commits already listed in production squash-commit messages are left out of the notes. A commit counts as listed only if a production commit made at or after it names its subject, and each listed line covers one commit, so a later commit that reuses a released subject (e.g. `fix: typo`) still appears. When commit times were rewritten after a release (base branch rebased, clock skew), a released commit can show up again in the notes; changes are never hidden. |
 | `release.timezone` | `local` | `local` or `utc`. Time zone for the branch timestamp and the `{date}` title placeholder. Use `utc` when releases run from CI and laptops, so names do not depend on the machine's zone. |
-| `pullRequest.title` | `Release: {date}` | Placeholders `{date}` (e.g. `19 November 2026`), `{branch}`, `{commit}` (7-char cutoff). Unknown placeholders are rejected. |
+| `release.tagPrefix` | `v` | Prefix of version tags (`v1.2.3`). May be empty. |
+| `release.initialVersion` | `0.1.0` | Version suggested when production has no version tag yet. |
+| `pullRequest.title` | `Release: {date}` | Placeholders `{date}` (e.g. `19 November 2026`), `{branch}`, `{commit}` (7-char cutoff), `{version}` (suggested tag, e.g. `v1.3.0`). Unknown placeholders are rejected. |
 | `pullRequest.draft` | `false` | Create a draft PR. |
 | `pullRequest.labels` | `[]` | Labels must already exist in the GitHub repo. |
 | `pullRequest.reviewers` / `assignees` | `[]` | GitHub logins (or `org/team` for reviewers). |
@@ -122,6 +124,10 @@ Breaking Changes · Features (`feat`) · Bug Fixes (`fix`) · Performance Improv
 - `feat(auth): add SSO login` renders as `- **auth:** Add SSO login (abc1234)`.
 - Breaking changes (`feat!:`, `fix(api)!:`, or a `BREAKING CHANGE:` footer) are listed only under **Breaking Changes**, with the footer text.
 - Non-conventional and unknown-type commits go to **Other Changes**; nothing is dropped. Merge commits are skipped unless `changelog.includeMerges` is true.
+
+## Versioning
+
+Each release suggests the next version. The current version is the highest `<tagPrefix>X.Y.Z` tag reachable from the production branch; pre-release and other tags are ignored. Any breaking change bumps the major part, any `feat` the minor part, anything else the patch part. With no tag yet, `release.initialVersion` is used and the plan notes it (run `git fetch --tags` if the remote has tags your clone lacks). A breaking change on `0.x` goes to `1.0.0`, as in semantic-release. The plan prints `Version: v1.2.3 -> v1.3.0 (minor)`, the title can use `{version}`, and the PR body starts with a hidden `<!-- release-cli:version=1.3.0 -->` line that `publish` reads.
 
 ## Release workflow
 

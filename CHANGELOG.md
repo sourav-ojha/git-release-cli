@@ -7,6 +7,7 @@
 - After a partial failure, the error prints the exact commands to delete the local and (if pushed) remote release branch.
 - Squash mode no longer hides a new commit whose subject repeats one from an earlier release; matching now considers commit times and counts each listed line once.
 - New `release.timezone` (`local` | `utc`, default `local`) for the branch timestamp and `{date}` in the PR title.
+- Version suggestion from Conventional Commits and the latest production tag (`release.tagPrefix`, `release.initialVersion`), shown in the plan, available as `{version}` in the PR title, and recorded in the PR body.
 
 ## 0.1.0 — 2026-11-19
 

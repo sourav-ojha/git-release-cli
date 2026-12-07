@@ -1,4 +1,5 @@
 import { renderTitle } from '../github/pull-request.js';
+import { formatVersionMarker } from './version.js';
 
 /** GitHub rejects PR bodies over 65,536 characters; keep a margin. */
 export const MAX_PR_BODY = 60000;
@@ -11,10 +12,12 @@ const truncationFooter = (omitted, total) =>
  * `maxLength` are cut at a line boundary and a footer says how many lines were left out.
  * @returns {{body: string, truncated: boolean}}
  */
-export function buildPullRequestBody({ branch, base, production, cutoff, commitCount, markdown }, { maxLength = MAX_PR_BODY } = {}) {
+export function buildPullRequestBody({ branch, base, production, cutoff, commitCount, markdown, version }, { maxLength = MAX_PR_BODY } = {}) {
   const header = [
+    ...(version ? [formatVersionMarker(version.next)] : []),
     `Release branch \`${branch}\` cut from \`${base}\` at \`${cutoff.slice(0, 12)}\`, targeting \`${production}\`.`,
     `${commitCount} commit${commitCount === 1 ? '' : 's'} since \`${production}\`.`,
+    ...(version ? [`Version: \`${version.tag}\``] : []),
   ].join('\n');
   const full = `${header}\n\n${markdown}\n`;
   if (full.length <= maxLength) return { body: full, truncated: false };
@@ -67,6 +70,7 @@ export function formatPlan(plan) {
     `  Base:        ${config.release.baseBranch} (${remote}/${config.release.baseBranch} @ ${baseSha.slice(0, 12)})`,
     `  Production:  ${config.release.productionBranch} (${remote}/${config.release.productionBranch} @ ${productionSha.slice(0, 12)})`,
     `  Cutoff:      ${cutoff} (${cutoffSource})`,
+    ...(plan.version ? [`  Version:     ${formatVersionChange(plan.version, config.release.tagPrefix)}`] : []),
     `  Commits:     ${commitCount} in ${config.release.productionBranch}..cutoff`,
     `  New branch:  ${branch}`,
     `  PR:          ${config.options.createPullRequest ? `${branch} -> ${config.release.productionBranch}${config.pullRequest.draft ? ' (draft)' : ''}` : 'not requested'}`,
@@ -78,6 +82,11 @@ export function formatPlan(plan) {
   lines.push('', config.options.createPullRequest ? 'PR description:' : 'Release notes:', '', ...body.split('\n').map((l) => `  | ${l}`));
   if (notes.length) lines.push('', ...notes.map((n) => `Note: ${n}`));
   return lines.join('\n');
+}
+
+function formatVersionChange({ previous, tag, bump }, tagPrefix) {
+  if (previous === null) return `(none) -> ${tag} (initial)`;
+  return `${tagPrefix}${previous} -> ${tag} (${bump ?? 'no changes'})`;
 }
 
 export function formatFinalSummary({ branch, cutoff, commitCount, pushed, pullRequest, config }) {

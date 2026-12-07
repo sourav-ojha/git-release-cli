@@ -8,6 +8,8 @@ export const STARTER_CONFIG = {
     branchTimestampFormat: 'YYYYMMDD-HHmmss',
     productionMergeStyle: 'merge',
     timezone: 'local',
+    tagPrefix: 'v',
+    initialVersion: '0.1.0',
   },
   pullRequest: {
     title: 'Release: {date}',

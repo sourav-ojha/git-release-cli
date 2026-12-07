@@ -47,6 +47,17 @@
             "local",
             "utc"
           ]
+        },
+        "tagPrefix": {
+          "default": "v",
+          "type": "string",
+          "maxLength": 50,
+          "pattern": "^[A-Za-z0-9._/-]*$"
+        },
+        "initialVersion": {
+          "default": "0.1.0",
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
         }
       },
       "required": [

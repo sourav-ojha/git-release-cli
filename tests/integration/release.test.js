@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runRelease } from '../../src/release/release-manager.js';
+import { formatPlan } from '../../src/release/release-summary.js';
 import { createFixture, git, gitAt, makeConfig } from '../fixtures/repo.js';
 
 const NOW = new Date(2026, 10, 19, 10, 30, 0);
@@ -136,6 +137,50 @@ describe('safety validation', () => {
     git(fx.root, 'clone', '-q', '--depth', '1', '--no-single-branch', `file://${fx.remote}`, shallow);
     const cfg = makeConfig({ options: { dryRun: true, createPullRequest: false } });
     await expect(runRelease({ config: cfg, cwd: shallow, now: NOW })).rejects.toThrow(/shallow/);
+  });
+});
+
+describe('version suggestion', () => {
+  it('suggests a minor bump from the latest production tag', async () => {
+    fx.git('tag', 'v1.2.3', 'main');
+    fx.git('push', '-q', 'origin', 'v1.2.3');
+    fx.commit('feat: x');
+    fx.pushDev();
+    const result = await release({ pullRequest: { title: 'Release {version}' } });
+    expect(result.plan.version).toEqual({ previous: '1.2.3', next: '1.3.0', bump: 'minor', tag: 'v1.3.0' });
+    expect(result.plan.title).toBe('Release v1.3.0');
+    expect(result.plan.body.split('\n')[0]).toBe('<!-- release-cli:version=1.3.0 -->');
+    expect(result.plan.body).toContain('Version: `v1.3.0`');
+    expect(formatPlan(result.plan)).toContain('Version:     v1.2.3 -> v1.3.0 (minor)');
+  });
+
+  it('ignores non-semver tags and starts at initialVersion', async () => {
+    for (const t of ['v2.0.0-rc.1', 'vfoo', 'release-1']) fx.git('tag', t, 'main');
+    fx.commit('fix: y');
+    fx.pushDev();
+    const result = await release({ release: { initialVersion: '1.0.0' }, options: { dryRun: true } });
+    expect(result.plan.version).toEqual({ previous: null, next: '1.0.0', bump: 'patch', tag: 'v1.0.0' });
+    expect(formatPlan(result.plan)).toContain('Version:     (none) -> v1.0.0 (initial)');
+    expect(result.plan.notes.join('\n')).toMatch(/No vX\.Y\.Z tag is reachable from origin\/main.*git fetch --tags/);
+  });
+
+  it('picks the highest tag numerically and honours an empty prefix', async () => {
+    for (const t of ['v1.9.0', 'v1.10.0', '3.0.0-beta', '2.1.0']) fx.git('tag', t, 'main');
+    fx.commit('fix: y');
+    fx.pushDev();
+    const withV = await release({ options: { dryRun: true } });
+    expect(withV.plan.version.previous).toBe('1.10.0');
+    expect(withV.plan.notes.join('\n')).not.toMatch(/No .*tag is reachable/);
+    const bare = await release({ release: { tagPrefix: '' }, options: { dryRun: true } });
+    expect(bare.plan.version).toMatchObject({ previous: '2.1.0', next: '2.1.1', tag: '2.1.1' });
+  });
+
+  it('ignores tags that are not on production', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    fx.git('tag', 'v9.9.9', 'dev');
+    const result = await release({ options: { dryRun: true } });
+    expect(result.plan.version.previous).toBeNull();
   });
 });
 

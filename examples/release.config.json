@@ -6,7 +6,9 @@
     "branchPrefix": "release",
     "branchTimestampFormat": "YYYYMMDD-HHmmss",
     "productionMergeStyle": "merge",
-    "timezone": "local"
+    "timezone": "local",
+    "tagPrefix": "v",
+    "initialVersion": "0.1.0"
   },
   "pullRequest": {
     "title": "Release: {date}",

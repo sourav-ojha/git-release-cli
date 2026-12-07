@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TIMESTAMP_TOKEN_PATTERN } from '../utils/date.js';
 
-export const TITLE_PLACEHOLDERS = ['date', 'branch', 'commit'];
+export const TITLE_PLACEHOLDERS = ['date', 'branch', 'commit', 'version'];
 
 const SAFE_REF = /^[A-Za-z0-9._/-]+$/;
 
@@ -53,6 +53,16 @@ const releaseSchema = z
     branchTimestampFormat: timestampFormat.default('YYYYMMDD-HHmmss'),
     productionMergeStyle: z.enum(['merge', 'squash']).default('merge'),
     timezone: z.enum(['local', 'utc']).default('local'),
+    tagPrefix: z
+      .string()
+      .max(50)
+      .regex(/^[A-Za-z0-9._/-]*$/, 'tagPrefix may only contain letters, digits, ".", "_", "-" and "/"')
+      .refine((v) => !v.startsWith('-') && !v.startsWith('/'), { message: 'tagPrefix must not start with "-" or "/"' })
+      .default('v'),
+    initialVersion: z
+      .string()
+      .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, 'initialVersion must be a version like 0.1.0')
+      .default('0.1.0'),
   })
   .strict();
 

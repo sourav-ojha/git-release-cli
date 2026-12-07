@@ -15,6 +15,7 @@ import { createNullLogger } from '../utils/logger.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
 import { assertBranchAvailable, generateBranchName } from './release-branch.js';
 import { filterReleasedCommits } from './released-commits.js';
+import { bumpFor, latestVersionTag, nextVersion } from './version.js';
 import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-summary.js';
 
 /**
@@ -164,7 +165,17 @@ export async function runRelease({
         notes.push(`${omitted.length} commit(s) already listed in ${productionBranch} squash commits were left out of the notes.`);
       }
     }
-    const { markdown } = generateChangelog(rawCommits, { includeAuthors: config.pullRequest.includeCommitAuthors });
+    const { markdown, commits: parsedCommits } = generateChangelog(rawCommits, { includeAuthors: config.pullRequest.includeCommitAuthors });
+
+    at('suggest version');
+    const { tagPrefix, initialVersion } = config.release;
+    const latest = await latestVersionTag(git, prodRef, tagPrefix);
+    const bump = bumpFor(parsedCommits);
+    const next = nextVersion(latest?.version ?? null, bump, initialVersion);
+    const version = { previous: latest?.version ?? null, next, bump, tag: `${tagPrefix}${next}` };
+    if (!latest) {
+      notes.push(`No ${tagPrefix}X.Y.Z tag is reachable from ${remote}/${productionBranch}, so ${version.tag} is suggested. If the remote has version tags, run "git fetch --tags".`);
+    }
     if (rawCommits.length === 0) notes.push(`No commits between ${productionBranch} and the cutoff; there is nothing to release.`);
 
     at('generate release branch name');
@@ -174,15 +185,15 @@ export async function runRelease({
     if (availability.warning) notes.push(availability.warning);
 
     const title = renderTitle(config.pullRequest.title, {
-      date: now, branch, commit: cutoff.slice(0, 7), utc: config.release.timezone === 'utc',
+      date: now, branch, commit: cutoff.slice(0, 7), version: version.tag, utc: config.release.timezone === 'utc',
     });
     const { body, truncated } = buildPullRequestBody({
-      branch, base: baseBranch, production: productionBranch, cutoff, commitCount: rawCommits.length, markdown,
+      branch, base: baseBranch, production: productionBranch, cutoff, commitCount: rawCommits.length, markdown, version,
     });
     if (truncated) notes.push("PR description truncated to fit GitHub's limit; use --notes-file for the full notes.");
     const plan = {
       config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount: rawCommits.length,
-      branch, title, body, dryRun, notes, reviewers,
+      branch, title, body, dryRun, notes, reviewers, version,
     };
 
     at('display plan');
@@ -190,7 +201,7 @@ export async function runRelease({
     if (dryRun) {
       logger.plain('');
       logger.success('Dry run complete. Nothing was created, switched, pushed or modified.');
-      return { dryRun: true, plan, branch, cutoff, notes: markdown };
+      return { dryRun: true, plan, branch, cutoff, version, notes: markdown };
     }
 
     if (rawCommits.length === 0) {
@@ -243,7 +254,7 @@ export async function runRelease({
     at('summary');
     logger.plain('');
     logger.plain(formatFinalSummary({ branch, cutoff, commitCount: rawCommits.length, pushed: state.pushed, pullRequest, config }));
-    return { dryRun: false, plan, branch, cutoff, pullRequest, pushed: state.pushed };
+    return { dryRun: false, plan, branch, cutoff, version, pullRequest, pushed: state.pushed };
   } catch (error) {
     throw annotate(error, step, state, config);
   }
