@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { loadConfig } from '../config/loader.js';
 import { runRelease } from '../release/release-manager.js';
 import { confirm } from '../utils/prompt.js';
@@ -15,9 +16,9 @@ export function overridesFromOptions(opts, sourceOf = () => 'cli') {
 }
 
 export async function releaseCommand(opts, { logger, sourceOf, cwd = process.cwd(), runner, github, now } = {}) {
-  const workDir = opts.cwd ? (await import('node:path')).resolve(cwd, opts.cwd) : cwd;
-  const { config, path } = await loadConfig(opts.config, { cwd, overrides: overridesFromOptions(opts, sourceOf) });
-  logger.debug(`config: ${path}`);
+  const workDir = opts.cwd ? path.resolve(cwd, opts.cwd) : cwd;
+  const { config, path: configPath } = await loadConfig(opts.config, { cwd, overrides: overridesFromOptions(opts, sourceOf) });
+  logger.debug(`config: ${configPath}`);
   return runRelease({
     config, cwd: workDir, commit: opts.commit, logger, yes: Boolean(opts.yes), confirm, runner, github, now,
   });

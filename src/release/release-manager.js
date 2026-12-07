@@ -253,6 +253,8 @@ function annotate(error, step, state, config) {
     err.partialState.push(`Local branch "${state.branch}" was created and left in place.`);
     if (state.pushed) err.partialState.push(`Branch "${state.branch}" was pushed to "${config.git.remote}" and left in place.`);
     else if (config.options.pushBranch) err.partialState.push('The branch was NOT pushed.');
+    err.partialState.push(`Delete the local branch: git branch -D ${state.branch}`);
+    if (state.pushed) err.partialState.push(`Delete the remote branch: git push ${config.git.remote} --delete refs/heads/${state.branch}`);
     err.partialState.push('Nothing was rolled back or deleted. Inspect it, then resume manually or delete the branch yourself.');
   }
   return err;

@@ -139,6 +139,20 @@ describe('safety validation', () => {
   });
 });
 
+describe('partial failures', () => {
+  it('omits the remote delete command when the push failed', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    fx.git('remote', 'set-url', '--push', 'origin', path.join(fx.root, 'nope.git'));
+    const err = await release().catch((e) => e);
+    expect(err.step).toBe('push release branch');
+    const text = err.partialState.join('\n');
+    expect(text).toContain(`git branch -D ${BRANCH}`);
+    expect(text).not.toContain('--delete');
+    expect(text).toMatch(/NOT pushed/);
+  });
+});
+
 describe('empty ranges and dry-run', () => {
   it('previews an empty range but refuses to execute it', async () => {
     const dry = await release({ options: { dryRun: true } });
@@ -210,6 +224,8 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
     expect(err.step).toBe('create pull request');
     expect(err.partialState.join('\n')).toMatch(/created and left in place/);
     expect(err.partialState.join('\n')).toMatch(/pushed to "origin"/);
+    expect(err.partialState).toContain(`Delete the local branch: git branch -D ${BRANCH}`);
+    expect(err.partialState).toContain(`Delete the remote branch: git push origin --delete refs/heads/${BRANCH}`);
     expect(fx.git('rev-parse', '--verify', BRANCH)).toBeTruthy();
   });
 
