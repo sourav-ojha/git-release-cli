@@ -90,7 +90,7 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
   "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge", "timezone": "local", "tagPrefix": "v", "initialVersion": "0.1.0" },
   "pullRequest": { "title": "Release: {date}", "draft": false, "labels": ["release"], "reviewers": [], "assignees": [], "includeCommitAuthors": false },
   "git": { "remote": "origin", "fetchBeforeRelease": true, "requireCleanWorkingTree": true },
-  "changelog": { "includeMerges": false },
+  "changelog": { "includeMerges": false, "exclude": [], "hiddenTypes": [], "headings": {}, "typeAliases": {} },
   "options": { "dryRun": true, "pushBranch": true, "createPullRequest": true }
 }
 ```
@@ -114,6 +114,10 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `git.fetchBeforeRelease` | `true` | `git fetch <remote>` before a real run. |
 | `git.requireCleanWorkingTree` | `true` | Fail on any uncommitted or untracked file. |
 | `changelog.includeMerges` | `false` | Include merge commits in notes. |
+| `changelog.exclude` | `[]` | Regular expressions tested against each commit's first line; matching commits are dropped entirely (not counted, not in notes, no version bump). Case-sensitive, e.g. `["^chore\\(release\\)", "^Bump "]`. The plan notes how many were excluded. |
+| `changelog.hiddenTypes` | `[]` | Commit types or section keys left out of the notes (e.g. `["chore", "ci"]`). They still count for the version bump. Breaking changes are never hidden. |
+| `changelog.headings` | `{}` | Rename sections by key: `breaking feat fix perf refactor docs test build ci chore style revert other`, e.g. `{ "feat": "New Features" }`. |
+| `changelog.typeAliases` | `{}` | Map extra commit types to a section key, e.g. `{ "feature": "feat", "deps": "chore" }`. Cannot target `breaking`. |
 | `options.dryRun` | `true` | Preview only. |
 | `options.pushBranch` | `true` | Push the release branch. |
 | `options.createPullRequest` | `true` | Open a PR; requires `pushBranch`. |

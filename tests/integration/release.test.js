@@ -140,6 +140,30 @@ describe('safety validation', () => {
   });
 });
 
+describe('changelog options', () => {
+  it('applies changelog config, counts only included commits and notes exclusions', async () => {
+    fx.commit('feat: visible');
+    fx.commit('chore: hidden');
+    fx.commit('Bump lodash from 1 to 2');
+    fx.pushDev();
+    const result = await release({ changelog: { exclude: ['^Bump '], hiddenTypes: ['chore'], headings: { feat: 'New' } }, options: { dryRun: true } });
+    expect(result.plan.commitCount).toBe(2);
+    expect(result.plan.body).toContain('## New');
+    expect(result.plan.body).not.toContain('Hidden');
+    expect(result.plan.notes.join('\n')).toMatch(/1 commit\(s\) excluded by changelog.exclude/);
+  });
+
+  it('refuses a real run when every commit is excluded', async () => {
+    fx.commit('Bump lodash from 1 to 2');
+    fx.pushDev();
+    const err = await release({ changelog: { exclude: ['^Bump '] } }).catch((e) => e);
+    expect(err.message).toMatch(/Nothing to release: all 1 commit\(s\) after main were excluded by changelog.exclude/);
+    expect(err.hint).toMatch(/changelog.exclude/);
+    const dry = await release({ changelog: { exclude: ['^Bump '] }, options: { dryRun: true } });
+    expect(dry.plan.notes.join('\n')).not.toMatch(/No commits between/);
+  });
+});
+
 describe('pushing', () => {
   it('pushes only the release branch even with push.followTags', async () => {
     fx.commit('feat: x');

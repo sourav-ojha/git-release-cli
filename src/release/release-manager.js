@@ -165,7 +165,12 @@ export async function runRelease({
         notes.push(`${omitted.length} commit(s) already listed in ${productionBranch} squash commits were left out of the notes.`);
       }
     }
-    const { markdown, commits: parsedCommits } = generateChangelog(rawCommits, { includeAuthors: config.pullRequest.includeCommitAuthors });
+    const { exclude, hiddenTypes, headings, typeAliases } = config.changelog;
+    const { markdown, commits: parsedCommits, excluded } = generateChangelog(rawCommits, {
+      includeAuthors: config.pullRequest.includeCommitAuthors, exclude, hiddenTypes, headings, typeAliases,
+    });
+    if (excluded) notes.push(`${excluded} commit(s) excluded by changelog.exclude.`);
+    const commitCount = parsedCommits.length;
 
     at('suggest version');
     const { tagPrefix, initialVersion } = config.release;
@@ -176,7 +181,9 @@ export async function runRelease({
     if (!latest) {
       notes.push(`No ${tagPrefix}X.Y.Z tag is reachable from ${remote}/${productionBranch}, so ${version.tag} is suggested. If the remote has version tags, run "git fetch --tags".`);
     }
-    if (rawCommits.length === 0) notes.push(`No commits between ${productionBranch} and the cutoff; there is nothing to release.`);
+    const allExcluded = commitCount === 0 && excluded > 0;
+    if (allExcluded) notes.push(`All ${excluded} commit(s) after ${productionBranch} were excluded by changelog.exclude; there is nothing to release.`);
+    else if (commitCount === 0) notes.push(`No commits between ${productionBranch} and the cutoff; there is nothing to release.`);
 
     at('generate release branch name');
     const branch = generateBranchName(config.release, now);
@@ -188,11 +195,11 @@ export async function runRelease({
       date: now, branch, commit: cutoff.slice(0, 7), version: version.tag, utc: config.release.timezone === 'utc',
     });
     const { body, truncated } = buildPullRequestBody({
-      branch, base: baseBranch, production: productionBranch, cutoff, commitCount: rawCommits.length, markdown, version,
+      branch, base: baseBranch, production: productionBranch, cutoff, commitCount, markdown, version,
     });
     if (truncated) notes.push("PR description truncated to fit GitHub's limit; use --notes-file for the full notes.");
     const plan = {
-      config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount: rawCommits.length,
+      config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount,
       branch, title, body, dryRun, notes, reviewers, version,
     };
 
@@ -204,7 +211,12 @@ export async function runRelease({
       return { dryRun: true, plan, branch, cutoff, version, notes: markdown };
     }
 
-    if (rawCommits.length === 0) {
+    if (allExcluded) {
+      throw new SafetyError(`Nothing to release: all ${excluded} commit(s) after ${productionBranch} were excluded by changelog.exclude.`, {
+        hint: 'Check the changelog.exclude patterns, or wait for commits that should be released.',
+      });
+    }
+    if (commitCount === 0) {
       throw new SafetyError(`Nothing to release: ${productionBranch} already contains the cutoff commit.`, {
         hint: 'Pick a later --commit or wait for new commits on the base branch.',
       });
@@ -253,7 +265,7 @@ export async function runRelease({
 
     at('summary');
     logger.plain('');
-    logger.plain(formatFinalSummary({ branch, cutoff, commitCount: rawCommits.length, pushed: state.pushed, pullRequest, config }));
+    logger.plain(formatFinalSummary({ branch, cutoff, commitCount, pushed: state.pushed, pullRequest, config }));
     return { dryRun: false, plan, branch, cutoff, version, pullRequest, pushed: state.pushed };
   } catch (error) {
     throw annotate(error, step, state, config);

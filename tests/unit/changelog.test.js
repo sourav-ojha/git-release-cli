@@ -114,3 +114,37 @@ describe('buildPullRequestBody', () => {
     expect(buildPullRequestBody({ ...meta, markdown: big }).body.length).toBeLessThanOrEqual(MAX_PR_BODY);
   });
 });
+
+describe('changelog options', () => {
+  const headings = (r) => r.sections.map((s) => s.heading);
+  it('maps aliased types into an existing section', () => {
+    const r = generateChangelog([raw('feature: new thing'), raw('bugfix: crash')], { typeAliases: { feature: 'feat', bugfix: 'fix' } });
+    expect(headings(r)).toEqual(['Features', 'Bug Fixes']);
+  });
+  it('renames a heading', () => {
+    const r = generateChangelog([raw('feat: x')], { headings: { feat: 'New Stuff' } });
+    expect(r.markdown).toMatch(/^## New Stuff\n/);
+  });
+  it('hides types but never breaking ones, and keeps hidden commits for versioning', () => {
+    const r = generateChangelog([raw('chore: deps'), raw('chore!: drop node 18'), raw('ci: tweak'), raw('fix: y')], { hiddenTypes: ['chore', 'ci'] });
+    expect(headings(r)).toEqual(['Breaking Changes', 'Bug Fixes']);
+    expect(r.markdown).toContain('Drop node 18');
+    expect(r.markdown).not.toContain('Deps');
+    expect(r.commits).toHaveLength(4);
+  });
+  it('hides by resolved section key, so aliases are hidden too', () => {
+    const r = generateChangelog([raw('deps: bump'), raw('fix: y')], { typeAliases: { deps: 'chore' }, hiddenTypes: ['chore'] });
+    expect(headings(r)).toEqual(['Bug Fixes']);
+  });
+  it('excludes by header regex and reports the count', () => {
+    const r = generateChangelog([raw('chore(release): v1.2.0'), raw('Bump lodash from 1 to 2'), raw('feat: z')], { exclude: ['^chore\\(release\\)', '^Bump '] });
+    expect(r.excluded).toBe(2);
+    expect(r.commits).toHaveLength(1);
+    expect(headings(r)).toEqual(['Features']);
+  });
+  it('shows the empty note when every commit is hidden', () => {
+    const r = generateChangelog([raw('chore: deps')], { hiddenTypes: ['chore'] });
+    expect(r.markdown).toBe(EMPTY_NOTES);
+    expect(r.commits).toHaveLength(1);
+  });
+});

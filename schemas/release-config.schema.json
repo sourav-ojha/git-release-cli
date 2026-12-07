@@ -145,6 +145,79 @@
         "includeMerges": {
           "default": false,
           "type": "boolean"
+        },
+        "exclude": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "hiddenTypes": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "headings": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "enum": [
+              "breaking",
+              "feat",
+              "fix",
+              "perf",
+              "refactor",
+              "docs",
+              "test",
+              "build",
+              "ci",
+              "chore",
+              "style",
+              "revert",
+              "other"
+            ]
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "typeAliases": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "feat",
+              "fix",
+              "perf",
+              "refactor",
+              "docs",
+              "test",
+              "build",
+              "ci",
+              "chore",
+              "style",
+              "revert",
+              "other"
+            ]
+          }
         }
       },
       "additionalProperties": false

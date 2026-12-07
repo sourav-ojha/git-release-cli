@@ -26,7 +26,11 @@
     "requireCleanWorkingTree": true
   },
   "changelog": {
-    "includeMerges": false
+    "includeMerges": false,
+    "exclude": [],
+    "hiddenTypes": [],
+    "headings": {},
+    "typeAliases": {}
   },
   "options": {
     "dryRun": true,

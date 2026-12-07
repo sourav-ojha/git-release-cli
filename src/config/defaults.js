@@ -26,6 +26,10 @@ export const STARTER_CONFIG = {
   },
   changelog: {
     includeMerges: false,
+    exclude: [],
+    hiddenTypes: [],
+    headings: {},
+    typeAliases: {},
   },
   options: {
     dryRun: true,
