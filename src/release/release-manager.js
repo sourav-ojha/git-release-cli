@@ -2,7 +2,7 @@ import { generateChangelog } from '../changelog/generator.js';
 import {
   assertValidBranchName, createBranchAt, pushBranch, remoteBranchSha, resolveRefSha, trackingRef,
 } from '../git/branches.js';
-import { listCommitsInRange, listMessages, resolveCommitHash } from '../git/commits.js';
+import { listCommitMessages, listCommitsInRange, resolveCommitHash } from '../git/commits.js';
 import { GitClient } from '../git/client.js';
 import {
   assertRemoteExists, currentBranch, fetchRemote, isShallowRepository, isWorkingTreeClean, resolveRepositoryRoot,
@@ -14,6 +14,7 @@ import { ensurePullRequest, renderTitle } from '../github/pull-request.js';
 import { createNullLogger } from '../utils/logger.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
 import { assertBranchAvailable, generateBranchName } from './release-branch.js';
+import { filterReleasedCommits } from './released-commits.js';
 import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-summary.js';
 
 /**
@@ -145,11 +146,11 @@ export async function runRelease({
     at('validate ancestry');
     await assertCutoffInBase(git, { cutoff, baseRef, baseName: baseBranch, shallow });
     const squash = config.release.productionMergeStyle === 'squash';
-    let alreadyReleased = new Set();
+    let productionCommits = [];
     if (squash) {
       const check = await assertNoProductionRegression(git, { productionSha, cutoff, productionName: productionBranch, shallow });
       notes.push(...check.warnings);
-      alreadyReleased = releasedHeaders(await listMessages(git, check.mergeBase, productionSha));
+      productionCommits = await listCommitMessages(git, check.mergeBase, productionSha);
     } else {
       await assertProductionIsAncestor(git, { productionSha, cutoff, productionName: productionBranch, shallow });
     }
@@ -157,10 +158,10 @@ export async function runRelease({
     at('generate release notes');
     let rawCommits = await listCommitsInRange(git, prodRef, cutoff, { includeMerges: config.changelog.includeMerges });
     if (squash) {
-      const before = rawCommits.length;
-      rawCommits = rawCommits.filter((c) => !alreadyReleased.has(c.message.split('\n')[0].trim()));
-      if (before !== rawCommits.length) {
-        notes.push(`${before - rawCommits.length} commit(s) already listed in ${productionBranch} squash commits were left out of the notes.`);
+      const { kept, omitted } = filterReleasedCommits(rawCommits, productionCommits);
+      rawCommits = kept;
+      if (omitted.length) {
+        notes.push(`${omitted.length} commit(s) already listed in ${productionBranch} squash commits were left out of the notes.`);
       }
     }
     const { markdown } = generateChangelog(rawCommits, { includeAuthors: config.pullRequest.includeCommitAuthors });
@@ -258,16 +259,4 @@ function annotate(error, step, state, config) {
     err.partialState.push('Nothing was rolled back or deleted. Inspect it, then resume manually or delete the branch yourself.');
   }
   return err;
-}
-
-/** Header lines (subjects) mentioned in production-only commits: squash messages list their contents. */
-export function releasedHeaders(messages) {
-  const set = new Set();
-  for (const message of messages) {
-    for (const line of message.split('\n')) {
-      const t = line.replace(/^\s*[*-]\s+/, '').trim();
-      if (t) set.add(t);
-    }
-  }
-  return set;
 }

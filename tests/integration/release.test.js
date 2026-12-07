@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runRelease } from '../../src/release/release-manager.js';
-import { createFixture, git, makeConfig } from '../fixtures/repo.js';
+import { createFixture, git, gitAt, makeConfig } from '../fixtures/repo.js';
 
 const NOW = new Date(2026, 10, 19, 10, 30, 0);
 const BRANCH = 'release/20261119-103000';
@@ -294,10 +294,10 @@ describe('squash-merged production (productionMergeStyle: squash)', () => {
   const squashCfg = { release: { productionMergeStyle: 'squash' } };
 
   // Simulate a squash release: main gets ONE new commit whose body lists dev's commits.
-  function squashReleaseOfDev(subjects) {
+  function squashReleaseOfDev(subjects, date) {
     fx.git('switch', '-q', 'main');
     fx.git('merge', '--squash', 'dev');
-    fx.git('commit', '-q', '-m', `release: first\n\n${subjects.map((s) => `* ${s}`).join('\n')}`);
+    gitAt(fx.work, date, 'commit', '-q', '-m', `release: first\n\n${subjects.map((s) => `* ${s}`).join('\n')}`);
     fx.git('push', '-q', 'origin', 'main');
     fx.git('switch', '-q', 'dev');
   }
@@ -318,6 +318,17 @@ describe('squash-merged production (productionMergeStyle: squash)', () => {
     expect(result.plan.body).toContain('Brand new');
     expect(result.plan.body).not.toContain('Released one');
     expect(fx.git('rev-parse', BRANCH)).toBe(result.cutoff);
+  });
+
+  it('keeps a new commit that repeats an already-released subject', async () => {
+    fx.commit('fix: typo', fx.work, { date: '2026-01-01T00:00:00Z' });
+    fx.pushDev();
+    squashReleaseOfDev(['fix: typo'], '2026-01-02T00:00:00Z');
+    fx.commit('fix: typo', fx.work, { date: '2026-01-03T00:00:00Z' });
+    fx.pushDev();
+    const result = await release({ ...squashCfg });
+    expect(result.plan.commitCount).toBe(1);
+    expect(result.plan.body).toContain('Typo');
   });
 
   it('rejects when the release would revert a production-only change', async () => {

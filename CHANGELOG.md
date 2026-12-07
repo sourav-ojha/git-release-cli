@@ -5,6 +5,7 @@
 - PR preflight: labels, reviewers and assignees are verified before the release branch is created or pushed.
 - PR descriptions are truncated at a line boundary to stay under GitHub's 65,536-character body limit.
 - After a partial failure, the error prints the exact commands to delete the local and (if pushed) remote release branch.
+- Squash mode no longer hides a new commit whose subject repeats one from an earlier release; matching now considers commit times and counts each listed line once.
 
 ## 0.1.0 — 2026-11-19
 
