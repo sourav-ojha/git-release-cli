@@ -39,6 +39,14 @@
             "merge",
             "squash"
           ]
+        },
+        "timezone": {
+          "default": "local",
+          "type": "string",
+          "enum": [
+            "local",
+            "utc"
+          ]
         }
       },
       "required": [

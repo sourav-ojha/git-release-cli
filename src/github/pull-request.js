@@ -5,8 +5,8 @@ import { GitHubError } from '../utils/errors.js';
 import { formatLongDate } from '../utils/date.js';
 
 /** Replace {date}, {branch}, {commit}. Unknown placeholders are rejected by the config schema. */
-export function renderTitle(template, { date, branch, commit }) {
-  const values = { date: formatLongDate(date), branch, commit };
+export function renderTitle(template, { date, branch, commit, utc = false }) {
+  const values = { date: formatLongDate(date, { utc }), branch, commit };
   return template.replace(/\{(date|branch|commit)\}/g, (_m, key) => values[key]);
 }
 

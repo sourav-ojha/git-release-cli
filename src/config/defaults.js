@@ -7,6 +7,7 @@ export const STARTER_CONFIG = {
     branchPrefix: 'release',
     branchTimestampFormat: 'YYYYMMDD-HHmmss',
     productionMergeStyle: 'merge',
+    timezone: 'local',
   },
   pullRequest: {
     title: 'Release: {date}',

@@ -52,6 +52,7 @@ const releaseSchema = z
     branchPrefix: refName('branchPrefix').default('release'),
     branchTimestampFormat: timestampFormat.default('YYYYMMDD-HHmmss'),
     productionMergeStyle: z.enum(['merge', 'squash']).default('merge'),
+    timezone: z.enum(['local', 'utc']).default('local'),
   })
   .strict();
 

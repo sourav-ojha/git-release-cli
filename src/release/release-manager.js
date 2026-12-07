@@ -173,7 +173,9 @@ export async function runRelease({
     const availability = await assertBranchAvailable(git, remote, branch, { tolerateRemoteFailure: dryRun });
     if (availability.warning) notes.push(availability.warning);
 
-    const title = renderTitle(config.pullRequest.title, { date: now, branch, commit: cutoff.slice(0, 7) });
+    const title = renderTitle(config.pullRequest.title, {
+      date: now, branch, commit: cutoff.slice(0, 7), utc: config.release.timezone === 'utc',
+    });
     const { body, truncated } = buildPullRequestBody({
       branch, base: baseBranch, production: productionBranch, cutoff, commitCount: rawCommits.length, markdown,
     });

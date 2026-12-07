@@ -82,7 +82,7 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 
 ```json
 {
-  "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge" },
+  "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge", "timezone": "local" },
   "pullRequest": { "title": "Release: {date}", "draft": false, "labels": ["release"], "reviewers": [], "assignees": [], "includeCommitAuthors": false },
   "git": { "remote": "origin", "fetchBeforeRelease": true, "requireCleanWorkingTree": true },
   "changelog": { "includeMerges": false },
@@ -95,8 +95,9 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `release.baseBranch` | **required** | Development branch the release is cut from. Letters, digits, `. _ - /`. |
 | `release.productionBranch` | **required** | PR target. Must differ from `baseBranch`. |
 | `release.branchPrefix` | `release` | Release branch is `<prefix>/<timestamp>`. |
-| `release.branchTimestampFormat` | `YYYYMMDD-HHmmss` | Tokens `YYYY MM DD HH mm ss` (local time); separators `- _ .`; must include `YYYY`, `MM`, `DD`. |
+| `release.branchTimestampFormat` | `YYYYMMDD-HHmmss` | Tokens `YYYY MM DD HH mm ss` (in `release.timezone`); separators `- _ .`; must include `YYYY`, `MM`, `DD`. |
 | `release.productionMergeStyle` | `merge` | `merge`: production must be an ancestor of the cutoff. `squash`: for repos whose release PRs are squash-merged into production (production is never an ancestor of base). Ancestry is replaced by a content check (abort if the release would revert a production-only change) and commits already listed in production squash-commit messages are left out of the notes. A commit counts as listed only if a production commit made at or after it names its subject, and each listed line covers one commit, so a later commit that reuses a released subject (e.g. `fix: typo`) still appears. When commit times were rewritten after a release (base branch rebased, clock skew), a released commit can show up again in the notes; changes are never hidden. |
+| `release.timezone` | `local` | `local` or `utc`. Time zone for the branch timestamp and the `{date}` title placeholder. Use `utc` when releases run from CI and laptops, so names do not depend on the machine's zone. |
 | `pullRequest.title` | `Release: {date}` | Placeholders `{date}` (e.g. `19 November 2026`), `{branch}`, `{commit}` (7-char cutoff). Unknown placeholders are rejected. |
 | `pullRequest.draft` | `false` | Create a draft PR. |
 | `pullRequest.labels` | `[]` | Labels must already exist in the GitHub repo. |

@@ -5,7 +5,8 @@
     "productionBranch": "main",
     "branchPrefix": "release",
     "branchTimestampFormat": "YYYYMMDD-HHmmss",
-    "productionMergeStyle": "merge"
+    "productionMergeStyle": "merge",
+    "timezone": "local"
   },
   "pullRequest": {
     "title": "Release: {date}",

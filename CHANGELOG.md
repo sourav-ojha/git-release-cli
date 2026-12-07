@@ -6,6 +6,7 @@
 - PR descriptions are truncated at a line boundary to stay under GitHub's 65,536-character body limit.
 - After a partial failure, the error prints the exact commands to delete the local and (if pushed) remote release branch.
 - Squash mode no longer hides a new commit whose subject repeats one from an earlier release; matching now considers commit times and counts each listed line once.
+- New `release.timezone` (`local` | `utc`, default `local`) for the branch timestamp and `{date}` in the PR title.
 
 ## 0.1.0 — 2026-11-19
 
