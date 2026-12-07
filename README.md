@@ -59,9 +59,24 @@ release-cli release --config ./release.config.json \
 | `release-cli init [-o file] [--force]` | Write a starter config; never overwrites without confirmation |
 | `release-cli config --config <file>` | Validate and print the effective configuration |
 
-`release` options: `--config <path>` (required), `--commit <hash>`, `--base-branch`, `--production-branch`, `--dry-run`, `--no-dry-run`, `--no-push` (implies `--no-pr`), `--no-pr`, `-y/--yes` (skip confirmation), `-C/--cwd <path>` (repository directory, default: current directory), `--verbose`, `--help`, `--version`. CLI flags override the config file. There is no implicit config lookup: `--config` is always required.
+`release` options: `--config <path>`, `--commit <hash>`, `--base-branch`, `--production-branch`, `--dry-run`, `--no-dry-run`, `--no-push` (implies `--no-pr`), `--no-pr`, `-y/--yes` (skip confirmation), `-C/--cwd <path>` (repository directory, default: current directory), `--notes-file <path>` (also write the full, untruncated notes as Markdown; parent directories are created; written in dry-run too), `--json`, `--verbose`, `--help`, `--version`. CLI flags override the config file.
 
-`publish` options: `--config <path>` (required), `--pr <number>` (default: the most recently merged `<branchPrefix>/*` PR into the production branch), `--dry-run`, `--no-dry-run`, `-y/--yes`, `-C/--cwd <path>`, `--verbose`. Only pull requests from a `<branchPrefix>/*` branch in the same repository qualify (fork PRs are refused, since their author can edit the description after the merge); the plan shows the PR author. It reads the version from the hidden marker that `release` writes into the PR description, checks that the PR's merge commit is on the production branch and that the tag exists neither locally nor on the remote, then runs `git tag --annotate`, pushes only that tag (never forced), and runs `gh release create <tag> --verify-tag` with the PR description (minus the marker) as notes. It needs a Git committer identity for the annotated tag. If a later step fails, the error lists the tag left behind and the commands to delete it.
+**Configuration lookup:** without `--config`, `release`, `publish` and `config` use `release.config.json` at the root of the repository (`-C` or the current directory) and print which file they used. No other directory or file name is searched; outside a repository `--config` is required.
+
+**`--json`** (`release`, `publish`): all human output goes to stderr and stdout gets exactly one JSON line. `release`: `{ ok, dryRun, branch, cutoff, commitCount, version, title, pushed, pullRequest, notesFile }`. `publish`: `{ ok, dryRun, tag, sha, pullRequestUrl, releaseUrl }`. On failure: `{ ok: false, error, step, hint, partialState }`, with the usual exit code.
+
+`publish` options: `--config <path>`, `--pr <number>` (default: the most recently merged `<branchPrefix>/*` PR into the production branch), `--dry-run`, `--no-dry-run`, `-y/--yes`, `-C/--cwd <path>`, `--json`, `--verbose`. Only pull requests from a `<branchPrefix>/*` branch in the same repository qualify (fork PRs are refused, since their author can edit the description after the merge); the plan shows the PR author. It reads the version from the hidden marker that `release` writes into the PR description, checks that the PR's merge commit is on the production branch and that the tag exists neither locally nor on the remote, then runs `git tag --annotate`, pushes only that tag (never forced), and runs `gh release create <tag> --verify-tag` with the PR description (minus the marker) as notes. It needs a Git committer identity for the annotated tag. If a later step fails, the error lists the tag left behind and the commands to delete it.
+
+### In CI (GitHub Actions)
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }          # full history: ancestry checks fail closed on shallow clones
+- run: npx @souravojha/git-release-cli release --no-dry-run --yes --json --notes-file notes.md > release.json
+  env: { GH_TOKEN: ${{ secrets.RELEASE_TOKEN }} }
+```
+
+Set `release.timezone` to `utc` so branch names do not depend on the runner's zone.
 
 ## External configuration
 

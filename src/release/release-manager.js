@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { generateChangelog } from '../changelog/generator.js';
 import {
   assertValidBranchName, createBranchAt, pushBranch, remoteBranchSha, resolveRefSha, trackingRef,
@@ -32,7 +34,7 @@ import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-
  * @param {Date} [p.now]
  */
 export async function runRelease({
-  config, cwd, commit, logger = createNullLogger(), confirm, yes = false, now = new Date(), runner, github,
+  config, cwd, commit, logger = createNullLogger(), confirm, yes = false, now = new Date(), runner, github, notesFile,
 }) {
   const dryRun = config.options.dryRun;
   const { remote } = config.git;
@@ -207,10 +209,16 @@ export async function runRelease({
 
     at('display plan');
     logger.plain(formatPlan(plan));
+    if (notesFile) {
+      at('write notes file');
+      await mkdir(path.dirname(notesFile), { recursive: true });
+      await writeFile(notesFile, `${markdown}\n`);
+      logger.success(`Wrote release notes to ${notesFile}`);
+    }
     if (dryRun) {
       logger.plain('');
-      logger.success('Dry run complete. Nothing was created, switched, pushed or modified.');
-      return { dryRun: true, plan, branch, cutoff, version, notes: markdown };
+      logger.success(`Dry run complete. Nothing was created, switched, pushed or modified${notesFile ? ' (apart from the notes file)' : ''}.`);
+      return { dryRun: true, plan, branch, cutoff, version, notes: markdown, notesFile };
     }
 
     if (allExcluded) {
@@ -268,7 +276,7 @@ export async function runRelease({
     at('summary');
     logger.plain('');
     logger.plain(formatFinalSummary({ branch, cutoff, commitCount, pushed: state.pushed, pullRequest, config }));
-    return { dryRun: false, plan, branch, cutoff, version, pullRequest, pushed: state.pushed };
+    return { dryRun: false, plan, branch, cutoff, version, pullRequest, pushed: state.pushed, notesFile };
   } catch (error) {
     throw annotate(error, step, state, config);
   }

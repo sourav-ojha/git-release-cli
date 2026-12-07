@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { Command, InvalidArgumentError } from 'commander';
 import { configCommand } from './commands/config.js';
 import { initCommand } from './commands/init.js';
-import { publishCommand } from './commands/publish.js';
-import { releaseCommand } from './commands/release.js';
+import { publishCommand, publishJson } from './commands/publish.js';
+import { releaseCommand, releaseJson } from './commands/release.js';
 import { createLogger } from './utils/logger.js';
 
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -13,15 +13,26 @@ const program = new Command();
 program.name('release-cli').description(pkg.description).version(pkg.version);
 
 let logger = createLogger();
-const wrap = (fn) => async (...args) => {
+/**
+ * Run a command action. With `--json` (when `toJson` is given) all human output goes to stderr
+ * and stdout gets exactly one JSON line: the result, or `{ ok: false, ... }` on failure.
+ */
+const wrap = (fn, toJson) => async (...args) => {
   const cmd = args[args.length - 1];
   const opts = cmd.opts();
-  logger = createLogger({ verbose: Boolean(opts.verbose) });
+  const json = Boolean(toJson && opts.json);
+  logger = createLogger({ verbose: Boolean(opts.verbose), ...(json ? { out: process.stderr, color: Boolean(process.stderr.isTTY) && !process.env.NO_COLOR } : {}) });
   try {
-    await fn(opts, cmd);
+    const result = await fn(opts, cmd);
+    if (json) process.stdout.write(`${JSON.stringify(toJson(result))}\n`);
   } catch (error) {
     reportError(error);
     process.exitCode = error.exitCode ?? 1;
+    if (json) {
+      process.stdout.write(`${JSON.stringify({
+        ok: false, error: error.message, step: error.step ?? null, hint: error.hint ?? null, partialState: error.partialState ?? [],
+      })}\n`);
+    }
   }
 };
 
@@ -45,7 +56,7 @@ function reportError(error) {
 program
   .command('release')
   .description('Create a release branch, release notes and a pull request (dry-run is the safe default)')
-  .requiredOption('--config <path>', 'path to the JSON configuration file')
+  .option('--config <path>', 'path to the JSON configuration file (default: release.config.json at the repository root)')
   .option('--commit <hash>', 'release cutoff commit (default: latest of the base branch)')
   .option('--base-branch <name>', 'override release.baseBranch')
   .option('--production-branch <name>', 'override release.productionBranch')
@@ -55,20 +66,23 @@ program
   .option('--no-pr', 'do not create a pull request')
   .option('-y, --yes', 'skip the confirmation prompt')
   .option('-C, --cwd <path>', 'repository directory (default: current directory)')
+  .option('--notes-file <path>', 'also write the full release notes (Markdown) to this file')
+  .option('--json', 'print a JSON result on stdout (human output goes to stderr)')
   .option('--verbose', 'print debug output')
-  .action(wrap((opts, cmd) => releaseCommand(opts, { logger, sourceOf: (k) => cmd.getOptionValueSource(k) })));
+  .action(wrap((opts, cmd) => releaseCommand(opts, { logger, sourceOf: (k) => cmd.getOptionValueSource(k) }), releaseJson));
 
 program
   .command('publish')
   .description('After the release PR is merged: tag its merge commit with the suggested version and create a GitHub release (dry-run is the safe default)')
-  .requiredOption('--config <path>', 'path to the JSON configuration file')
+  .option('--config <path>', 'path to the JSON configuration file (default: release.config.json at the repository root)')
   .option('--pr <number>', 'publish this merged pull request (default: the latest merged release PR)', parsePullRequestNumber)
   .option('--dry-run', 'preview only; change nothing')
   .option('--no-dry-run', 'perform the publish even if the config enables dryRun')
   .option('-y, --yes', 'skip the confirmation prompt')
   .option('-C, --cwd <path>', 'repository directory (default: current directory)')
+  .option('--json', 'print a JSON result on stdout (human output goes to stderr)')
   .option('--verbose', 'print debug output')
-  .action(wrap((opts, cmd) => publishCommand(opts, { logger, sourceOf: (k) => cmd.getOptionValueSource(k) })));
+  .action(wrap((opts, cmd) => publishCommand(opts, { logger, sourceOf: (k) => cmd.getOptionValueSource(k) }), publishJson));
 
 program
   .command('init')
@@ -81,7 +95,8 @@ program
 program
   .command('config')
   .description('Validate and print the effective configuration')
-  .requiredOption('--config <path>', 'path to the JSON configuration file')
+  .option('--config <path>', 'path to the JSON configuration file (default: release.config.json at the repository root)')
+  .option('-C, --cwd <path>', 'repository directory used to find the default configuration')
   .option('--verbose', 'print debug output')
   .action(wrap((opts) => configCommand(opts, { logger })));
 
