@@ -1,13 +1,37 @@
 import { renderTitle } from '../github/pull-request.js';
 
-export function buildPullRequestBody({ branch, base, production, cutoff, commitCount, markdown }) {
-  return [
+/** GitHub rejects PR bodies over 65,536 characters; keep a margin. */
+export const MAX_PR_BODY = 60000;
+
+const truncationFooter = (omitted, total) =>
+  `_Release notes truncated: ${omitted} of ${total} lines omitted to fit GitHub's pull request size limit._`;
+
+/**
+ * PR description: a short header plus the release notes. Notes that would push the body past
+ * `maxLength` are cut at a line boundary and a footer says how many lines were left out.
+ * @returns {{body: string, truncated: boolean}}
+ */
+export function buildPullRequestBody({ branch, base, production, cutoff, commitCount, markdown }, { maxLength = MAX_PR_BODY } = {}) {
+  const header = [
     `Release branch \`${branch}\` cut from \`${base}\` at \`${cutoff.slice(0, 12)}\`, targeting \`${production}\`.`,
     `${commitCount} commit${commitCount === 1 ? '' : 's'} since \`${production}\`.`,
-    '',
-    markdown,
-    '',
   ].join('\n');
+  const full = `${header}\n\n${markdown}\n`;
+  if (full.length <= maxLength) return { body: full, truncated: false };
+
+  const lines = markdown.split('\n');
+  const footer = truncationFooter(lines.length, lines.length); // widest footer: at most this long
+  let budget = maxLength - header.length - 2 - footer.length; // header + blank line + footer
+  const kept = [];
+  for (const line of lines) {
+    const cost = line.length + 2; // line + newline, plus the blank line before the footer on the first one
+    if (cost > budget) break;
+    kept.push(line);
+    budget -= line.length + 1;
+  }
+  const tail = truncationFooter(lines.length - kept.length, lines.length);
+  const body = `${header}\n\n${kept.length ? `${kept.join('\n')}\n\n` : ''}${tail}`;
+  return { body: body.slice(0, maxLength), truncated: true };
 }
 
 export function plannedOperations(plan) {

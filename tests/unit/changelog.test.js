@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCommit } from '../../src/changelog/parser.js';
 import { generateChangelog, EMPTY_NOTES } from '../../src/changelog/generator.js';
 import { categorize } from '../../src/changelog/categorizer.js';
+import { buildPullRequestBody, MAX_PR_BODY } from '../../src/release/release-summary.js';
 
 let n = 0;
 const raw = (message, author = 'Ann') => {
@@ -75,5 +76,41 @@ describe('categorize / generateChangelog', () => {
     expect(r.markdown).toBe(EMPTY_NOTES);
     expect(r.sections).toEqual([]);
     expect(categorize([])).toEqual([]);
+  });
+});
+
+describe('buildPullRequestBody', () => {
+  const meta = { branch: 'release/x', base: 'dev', production: 'main', cutoff: 'a'.repeat(40), commitCount: 3 };
+  const FOOTER = /_Release notes truncated: \d+ of \d+ lines omitted to fit GitHub's pull request size limit\._$/;
+
+  it('returns the body untouched under the limit', () => {
+    const { body, truncated } = buildPullRequestBody({ ...meta, markdown: '## Features\n\n- one' });
+    expect(truncated).toBe(false);
+    expect(body).toContain('- one');
+    expect(body).not.toMatch(/truncated/);
+  });
+
+  it('truncates at a line boundary with a footer', () => {
+    const lines = Array.from({ length: 50 }, (_, i) => `- item ${String(i).padStart(12, '0')}`);
+    const { body, truncated } = buildPullRequestBody({ ...meta, markdown: lines.join('\n') }, { maxLength: 400 });
+    expect(truncated).toBe(true);
+    expect(body.length).toBeLessThanOrEqual(400);
+    expect(body).toMatch(FOOTER);
+    const kept = body.split('\n').filter((l) => l.startsWith('- item'));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const l of kept) expect(lines).toContain(l);
+  });
+
+  it('fits even when one line exceeds the budget', () => {
+    const { body, truncated } = buildPullRequestBody({ ...meta, markdown: 'x'.repeat(1000) }, { maxLength: 300 });
+    expect(truncated).toBe(true);
+    expect(body.length).toBeLessThanOrEqual(300);
+    expect(body).toContain('1 of 1 lines omitted');
+  });
+
+  it('defaults to a limit below GitHub\'s 65,536 characters', () => {
+    expect(MAX_PR_BODY).toBeLessThan(65536);
+    const big = Array.from({ length: 5000 }, (_, i) => `- commit number ${i} with a reasonably long subject line here`).join('\n');
+    expect(buildPullRequestBody({ ...meta, markdown: big }).body.length).toBeLessThanOrEqual(MAX_PR_BODY);
   });
 });

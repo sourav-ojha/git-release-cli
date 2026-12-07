@@ -147,7 +147,7 @@ The release branch is created **without switching** your current branch (`git br
 - **No overwrites:** an existing local or remote branch with the generated name aborts the run. Pushes never force.
 - **Empty range:** previewable, but a real run refuses ("Nothing to release").
 - **PR preflight:** labels, reviewers and assignees are checked with `gh` before anything is created, so a typo cannot fail `gh pr create` after the branch is pushed. Labels match case-insensitively; team reviewers (`org/team`) are not verified and are noted; a reviewer who is the PR author (the `gh` user) is dropped with a note, since GitHub rejects that request. In dry-run a failing check becomes a note.
-- **Pull requests:** an existing open PR for the same head/base is reported and reused (no duplicate). A merged PR for the head aborts; a closed one produces a warning and a new PR. PR bodies are passed through a private temp file that is always removed. PRs are never merged and branches never deleted.
+- **Pull requests:** an existing open PR for the same head/base is reported and reused (no duplicate). A merged PR for the head aborts; a closed one produces a warning and a new PR. PR bodies are passed through a private temp file that is always removed. Release notes longer than GitHub's PR body limit are cut at a line boundary (about 60,000 characters) with a footer saying how many lines were left out, and the plan notes it. PRs are never merged and branches never deleted.
 - **Partial failures:** if the branch exists but a later step fails, the error names the failed step and lists what was left in place. Nothing is rolled back automatically.
 - Processes are spawned with argument arrays (no shell), with timeouts; config never holds secrets.
 

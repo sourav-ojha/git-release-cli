@@ -173,9 +173,10 @@ export async function runRelease({
     if (availability.warning) notes.push(availability.warning);
 
     const title = renderTitle(config.pullRequest.title, { date: now, branch, commit: cutoff.slice(0, 7) });
-    const body = buildPullRequestBody({
+    const { body, truncated } = buildPullRequestBody({
       branch, base: baseBranch, production: productionBranch, cutoff, commitCount: rawCommits.length, markdown,
     });
+    if (truncated) notes.push("PR description truncated to fit GitHub's limit; use --notes-file for the full notes.");
     const plan = {
       config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount: rawCommits.length,
       branch, title, body, dryRun, notes, reviewers,
