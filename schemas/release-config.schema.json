@@ -146,6 +146,10 @@
           "default": false,
           "type": "boolean"
         },
+        "links": {
+          "default": true,
+          "type": "boolean"
+        },
         "exclude": {
           "default": [],
           "type": "array",

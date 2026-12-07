@@ -148,3 +148,20 @@ describe('changelog options', () => {
     expect(r.commits).toHaveLength(1);
   });
 });
+
+describe('links', () => {
+  const repoUrl = 'https://github.com/o/r';
+  it('links hashes and issue refs when repoUrl is set', () => {
+    const c = raw('fix: crash (#42)');
+    const md = generateChangelog([c], { repoUrl }).markdown;
+    expect(md).toContain(`Crash ([#42](${repoUrl}/issues/42)) ([${c.shortHash}](${repoUrl}/commit/${c.hash}))`);
+  });
+  it('leaves output unchanged without repoUrl', () => {
+    const c = raw('fix: crash (#42)');
+    expect(generateChangelog([c]).markdown).toBe(`## Bug Fixes\n\n- Crash (#42) (${c.shortHash})`);
+  });
+  it('does not link #123 inside a word or a longer token', () => {
+    const md = generateChangelog([raw('fix: abc#12 and #7x and #9')], { repoUrl }).markdown;
+    expect(md).toContain('Abc#12 and #7x and [#9](https://github.com/o/r/issues/9)');
+  });
+});

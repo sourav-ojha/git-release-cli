@@ -27,6 +27,7 @@
   },
   "changelog": {
     "includeMerges": false,
+    "links": true,
     "exclude": [],
     "hiddenTypes": [],
     "headings": {},

@@ -10,6 +10,7 @@
 - Version suggestion from Conventional Commits and the latest production tag (`release.tagPrefix`, `release.initialVersion`), shown in the plan, available as `{version}` in the PR title, and recorded in the PR body.
 - New `publish` command: after the release PR is merged, tag its merge commit with the recorded version, push the tag and create a GitHub release.
 - Configurable release notes: `changelog.exclude`, `hiddenTypes`, `headings` and `typeAliases`.
+- Release notes link commit hashes and `#123` references to the hosted repository (`changelog.links`, default on).
 - Pushes use `--no-follow-tags`, so `push.followTags` can no longer push unrelated local tags along with the release branch.
 
 ## 0.1.0 — 2026-11-19

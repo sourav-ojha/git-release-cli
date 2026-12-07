@@ -100,6 +100,7 @@ const commitType = z.string().min(1).max(50).regex(/^[A-Za-z0-9_-]+$/, 'commit t
 const changelogSchema = z
   .object({
     includeMerges: z.boolean().default(false),
+    links: z.boolean().default(true),
     exclude: z.array(z.string().min(1).max(500).refine(isRegex, 'is not a valid regular expression')).default([]),
     hiddenTypes: z.array(commitType.refine((t) => t.toLowerCase() !== BREAKING_KEY, 'breaking changes cannot be hidden')).default([]),
     headings: z.partialRecord(z.enum(CATEGORY_KEYS), z.string().min(1).max(100)).default({}),

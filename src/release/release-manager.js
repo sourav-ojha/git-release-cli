@@ -4,6 +4,7 @@ import {
 } from '../git/branches.js';
 import { listCommitMessages, listCommitsInRange, resolveCommitHash } from '../git/commits.js';
 import { GitClient } from '../git/client.js';
+import { repoWebUrl } from '../git/remote-url.js';
 import {
   assertRemoteExists, currentBranch, fetchRemote, isShallowRepository, isWorkingTreeClean, resolveRepositoryRoot,
 } from '../git/repository.js';
@@ -165,9 +166,10 @@ export async function runRelease({
         notes.push(`${omitted.length} commit(s) already listed in ${productionBranch} squash commits were left out of the notes.`);
       }
     }
-    const { exclude, hiddenTypes, headings, typeAliases } = config.changelog;
+    const { exclude, hiddenTypes, headings, typeAliases, links } = config.changelog;
+    const repoUrl = links ? await repoWebUrl(git, remote) : null;
     const { markdown, commits: parsedCommits, excluded } = generateChangelog(rawCommits, {
-      includeAuthors: config.pullRequest.includeCommitAuthors, exclude, hiddenTypes, headings, typeAliases,
+      includeAuthors: config.pullRequest.includeCommitAuthors, exclude, hiddenTypes, headings, typeAliases, repoUrl,
     });
     if (excluded) notes.push(`${excluded} commit(s) excluded by changelog.exclude.`);
     const commitCount = parsedCommits.length;

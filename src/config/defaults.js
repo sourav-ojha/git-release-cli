@@ -26,6 +26,7 @@ export const STARTER_CONFIG = {
   },
   changelog: {
     includeMerges: false,
+    links: true,
     exclude: [],
     hiddenTypes: [],
     headings: {},

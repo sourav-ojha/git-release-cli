@@ -164,6 +164,29 @@ describe('changelog options', () => {
   });
 });
 
+describe('links in release notes', () => {
+  const githubLike = () => {
+    // origin is configured as a GitHub URL, rewritten to the local bare repo for transport
+    fx.git('config', `url.${fx.remote}.insteadOf`, 'https://github.com/acme/widgets');
+    fx.git('remote', 'set-url', 'origin', 'https://github.com/acme/widgets');
+  };
+  it('links commits and issue refs for a hosted remote', async () => {
+    const sha = fx.commit('fix: crash (#42)');
+    fx.pushDev();
+    githubLike();
+    const { plan } = await release({ options: { dryRun: true } });
+    expect(plan.body).toContain(`[#42](https://github.com/acme/widgets/issues/42)`);
+    expect(plan.body).toContain(`[${sha.slice(0, 7)}](https://github.com/acme/widgets/commit/${sha})`);
+  });
+  it('can be turned off with changelog.links: false', async () => {
+    const sha = fx.commit('fix: crash (#42)');
+    fx.pushDev();
+    githubLike();
+    const { plan } = await release({ changelog: { links: false }, options: { dryRun: true } });
+    expect(plan.body).toContain(`Crash (#42) (${sha.slice(0, 7)})`);
+  });
+});
+
 describe('pushing', () => {
   it('pushes only the release branch even with push.followTags', async () => {
     fx.commit('feat: x');
