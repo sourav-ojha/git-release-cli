@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { buildCreateArgs, ensurePullRequest, findPullRequests, renderTitle } from '../../src/github/pull-request.js';
 import { GitHubClient } from '../../src/github/client.js';
+import { assertPullRequestTargets } from '../../src/github/preflight.js';
 import { run } from '../../src/utils/command-runner.js';
 
 describe('renderTitle', () => {
@@ -87,5 +88,71 @@ describe('GitHubClient', () => {
   it('reports unauthenticated state', async () => {
     const c = new GitHubClient({ runner: async () => ({ code: 1, stdout: '', stderr: 'nope' }) });
     await expect(c.assertAuthenticated()).rejects.toThrow(/not authenticated/);
+  });
+});
+
+describe('GitHubClient preflight helpers', () => {
+  const client = (result) => new GitHubClient({ runner: vi.fn(async () => result) });
+  it('lists label names', async () => {
+    const c = client({ code: 0, stdout: '[{"name":"release"},{"name":"bug"}]', stderr: '' });
+    expect(await c.listLabels('o/r')).toEqual(['release', 'bug']);
+    expect(c.runner.mock.calls[0][1]).toEqual(['label', 'list', '--repo', 'o/r', '--json', 'name', '--limit', '1000']);
+  });
+  it('isAssignable: 0 -> true, HTTP 404 -> false, other errors throw', async () => {
+    expect(await client({ code: 0, stdout: '', stderr: '' }).isAssignable('o/r', 'alice')).toBe(true);
+    expect(await client({ code: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' }).isAssignable('o/r', 'ghost')).toBe(false);
+    await expect(client({ code: 1, stdout: '', stderr: 'network down' }).isAssignable('o/r', 'x')).rejects.toThrow(/network down/);
+  });
+  it('rejects non-array label output', async () => {
+    await expect(client({ code: 0, stdout: '{"name":"x"}', stderr: '' }).listLabels('o/r')).rejects.toThrow(/Could not parse "gh label list"/);
+  });
+  it('currentLogin asks gh for the authenticated user', async () => {
+    const c = client({ code: 0, stdout: 'alice\n', stderr: '' });
+    expect(await c.currentLogin()).toBe('alice');
+    expect(c.runner.mock.calls[0][1]).toEqual(['api', 'user', '--jq', '.login']);
+  });
+  it('isAssignable queries the assignees endpoint', async () => {
+    const c = client({ code: 0, stdout: '', stderr: '' });
+    await c.isAssignable('o/r', 'alice');
+    expect(c.runner.mock.calls[0][1]).toEqual(['api', 'repos/o/r/assignees/alice']);
+  });
+});
+
+describe('assertPullRequestTargets', () => {
+  const stub = ({ labels = ['release'], missing = [], me = 'runner' } = {}) => ({
+    listLabels: vi.fn(async () => labels),
+    isAssignable: vi.fn(async (_repo, login) => !missing.includes(login)),
+    currentLogin: vi.fn(async () => me),
+  });
+  it('passes when labels exist case-insensitively', async () => {
+    const gh = stub();
+    expect(await assertPullRequestTargets(gh, { repo: 'o/r', labels: ['Release'], reviewers: [], assignees: [] })).toEqual({ warnings: [], reviewers: [] });
+  });
+  it('drops the PR author from reviewers with a warning', async () => {
+    const gh = stub({ me: 'Alice' });
+    const result = await assertPullRequestTargets(gh, { repo: 'o/r', labels: [], reviewers: ['alice', 'bob', 'acme/core'], assignees: [] });
+    expect(result.reviewers).toEqual(['bob', 'acme/core']);
+    expect(result.warnings).toContain('Reviewer "alice" is the pull request author; skipped.');
+  });
+  it('reports all missing labels and users in one error', async () => {
+    const gh = stub({ labels: [], missing: ['ghost', 'nobody'] });
+    const err = await assertPullRequestTargets(gh, {
+      repo: 'o/r', labels: ['bug', 'release'], reviewers: ['ghost'], assignees: ['nobody', 'ok'],
+    }).catch((e) => e);
+    expect(err.message).toMatch(/Missing labels: bug, release/);
+    expect(err.message).toMatch(/unknown users: ghost, nobody/);
+    expect(err.hint).toMatch(/gh label create/);
+  });
+  it('skips team reviewers with a warning and @me assignees', async () => {
+    const gh = stub();
+    const result = await assertPullRequestTargets(gh, { repo: 'o/r', labels: [], reviewers: ['acme/core'], assignees: ['@me'] });
+    expect(result.warnings).toEqual(['Team reviewer "acme/core" not verified.']);
+    expect(result.reviewers).toEqual(['acme/core']);
+    expect(gh.isAssignable).not.toHaveBeenCalled();
+  });
+  it('does not list labels when none are configured', async () => {
+    const gh = stub();
+    await assertPullRequestTargets(gh, { repo: 'o/r', labels: [], reviewers: [], assignees: [] });
+    expect(gh.listLabels).not.toHaveBeenCalled();
   });
 });

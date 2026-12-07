@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- PR preflight: labels, reviewers and assignees are verified before the release branch is created or pushed.
+
 ## 0.1.0 — 2026-11-19
 
 - Initial release: `release`, `init` and `config` commands.

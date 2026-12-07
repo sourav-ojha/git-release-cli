@@ -12,6 +12,7 @@ export function buildPullRequestBody({ branch, base, production, cutoff, commitC
 
 export function plannedOperations(plan) {
   const { config, branch, cutoff, title } = plan;
+  const reviewers = plan.reviewers ?? config.pullRequest.reviewers;
   const { remote } = config.git;
   const ops = [];
   if (config.git.fetchBeforeRelease) ops.push(`git fetch ${remote}`);
@@ -22,7 +23,7 @@ export function plannedOperations(plan) {
     const extra = [
       pr.draft ? '--draft' : '',
       ...pr.labels.map((l) => `--label ${JSON.stringify(l)}`),
-      ...pr.reviewers.map((r) => `--reviewer ${r}`),
+      ...reviewers.map((r) => `--reviewer ${r}`),
       ...pr.assignees.map((a) => `--assignee ${a}`),
     ].filter(Boolean);
     ops.push(
@@ -33,7 +34,7 @@ export function plannedOperations(plan) {
 }
 
 export function formatPlan(plan) {
-  const { config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount, branch, title, body, dryRun, notes = [] } = plan;
+  const { config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount, branch, title, body, dryRun, notes = [], reviewers } = plan;
   const { remote } = config.git;
   const lines = [
     dryRun ? 'RELEASE PLAN — DRY RUN (no changes will be made)' : 'RELEASE PLAN',
@@ -47,7 +48,7 @@ export function formatPlan(plan) {
     `  PR:          ${config.options.createPullRequest ? `${branch} -> ${config.release.productionBranch}${config.pullRequest.draft ? ' (draft)' : ''}` : 'not requested'}`,
     '',
     dryRun ? 'Operations that would run:' : 'Operations:',
-    ...plannedOperations({ config, branch, cutoff, title }).map((op, i) => `  ${i + 1}. ${op}`),
+    ...plannedOperations({ config, branch, cutoff, title, reviewers }).map((op, i) => `  ${i + 1}. ${op}`),
   ];
   if (config.options.createPullRequest) lines.push('', `PR title: ${title}`);
   lines.push('', config.options.createPullRequest ? 'PR description:' : 'Release notes:', '', ...body.split('\n').map((l) => `  | ${l}`));

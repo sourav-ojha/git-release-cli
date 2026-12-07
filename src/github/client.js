@@ -45,6 +45,33 @@ export class GitHubClient {
     }
   }
 
+  /** Names of all labels in the repository. */
+  async listLabels(repo) {
+    const out = await this.exec(['label', 'list', '--repo', repo, '--json', 'name', '--limit', '1000']);
+    let list;
+    try {
+      list = JSON.parse(out || '[]');
+    } catch (cause) {
+      throw new GitHubError('Could not parse "gh label list" output.', { cause });
+    }
+    if (!Array.isArray(list)) throw new GitHubError('Could not parse "gh label list" output (expected an array).');
+    return list.map((l) => l.name);
+  }
+
+  /** Login of the authenticated GitHub user (the author of PRs this tool creates). */
+  async currentLogin() {
+    return this.exec(['api', 'user', '--jq', '.login']);
+  }
+
+  /** True when `login` can be assigned in (is a collaborator of) the repository; false on HTTP 404. */
+  async isAssignable(repo, login) {
+    const r = await this.tryExec(['api', `repos/${repo}/assignees/${encodeURIComponent(login)}`]);
+    if (r.code === 0) return true;
+    const detail = (r.stderr || r.stdout).trim();
+    if (/HTTP 404/.test(detail)) return false;
+    throw new GitHubError(`Could not check GitHub user "${login}": ${detail || `exit ${r.code}`}`);
+  }
+
   /** Resolve the GitHub repository (OWNER/NAME) for the current checkout. */
   async resolveRepository() {
     const r = await this.tryExec(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);

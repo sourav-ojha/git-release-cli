@@ -171,7 +171,7 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
   });
   afterEach(() => {
     process.env.PATH = originalPath;
-    for (const k of ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_AUTH', 'GH_FAKE_CREATE']) delete process.env[k];
+    for (const k of ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_AUTH', 'GH_FAKE_CREATE', 'GH_FAKE_LABELS', 'GH_FAKE_MISSING_USERS', 'GH_FAKE_LOGIN']) delete process.env[k];
   });
   const calls = () => readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const prOpts = { options: { createPullRequest: true }, pullRequest: { draft: true, labels: ['release'], reviewers: ['alice'], assignees: ['bob'], includeCommitAuthors: true } };
@@ -219,6 +219,49 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
     process.env.GH_FAKE_AUTH = 'fail';
     await expect(release(prOpts)).rejects.toThrow(/not authenticated/);
     expect(fx.git('branch', '--list', 'release/*')).toBe('');
+  });
+
+  it('stops before any mutation when a label is missing', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_LABELS = '[]';
+    const before = git(fx.remote, 'for-each-ref', '--format=%(refname)');
+    const err = await release(prOpts).catch((e) => e);
+    expect(err.message).toMatch(/Missing labels: release/);
+    expect(err.step).toBe('verify binaries and remote');
+    expect(err.partialState).toEqual([]);
+    expect(fx.git('branch', '--list', 'release/*')).toBe('');
+    expect(git(fx.remote, 'for-each-ref', '--format=%(refname)')).toBe(before);
+  });
+
+  it('stops before any mutation when an assignee is unknown', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_MISSING_USERS = 'bob';
+    const before = git(fx.remote, 'for-each-ref', '--format=%(refname)');
+    const err = await release(prOpts).catch((e) => e);
+    expect(err.message).toMatch(/unknown users: bob/);
+    expect(err.step).toBe('verify binaries and remote');
+    expect(fx.git('branch', '--list', 'release/*')).toBe('');
+    expect(git(fx.remote, 'for-each-ref', '--format=%(refname)')).toBe(before);
+  });
+
+  it('does not request a review from the PR author', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_LOGIN = 'alice';
+    const result = await release(prOpts);
+    const create = calls().find((c) => c.args[1] === 'create');
+    expect(create.args).not.toContain('--reviewer');
+    expect(result.plan.notes.join('\n')).toMatch(/Reviewer "alice" is the pull request author/);
+  });
+
+  it('dry-run reports a failing preflight as a note', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_LABELS = '[]';
+    const result = await release({ ...prOpts, options: { dryRun: true, createPullRequest: true } });
+    expect(result.plan.notes.join('\n')).toMatch(/PR preflight would fail in a real run: .*Missing labels/);
   });
 
   it('dry-run never calls pr create', async () => {

@@ -9,6 +9,7 @@ import {
 } from '../git/repository.js';
 import { assertCutoffInBase, assertNoProductionRegression, assertProductionIsAncestor } from '../git/validation.js';
 import { GitHubClient } from '../github/client.js';
+import { assertPullRequestTargets } from '../github/preflight.js';
 import { ensurePullRequest, renderTitle } from '../github/pull-request.js';
 import { createNullLogger } from '../utils/logger.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
@@ -65,15 +66,22 @@ export async function runRelease({
     await assertRemoteExists(git, remote);
     let gh = github;
     let ghRepo;
+    let reviewers = config.pullRequest.reviewers;
     if (config.options.createPullRequest) {
       gh ??= new GitHubClient({ cwd: repoRoot, runner, logger });
       try {
         await gh.assertInstalled();
         await gh.assertAuthenticated();
-        if (!dryRun) ghRepo = await gh.resolveRepository();
+        ghRepo = await gh.resolveRepository();
+        const pr = config.pullRequest;
+        const preflight = await assertPullRequestTargets(gh, {
+          repo: ghRepo, labels: pr.labels, reviewers: pr.reviewers, assignees: pr.assignees,
+        });
+        notes.push(...preflight.warnings);
+        reviewers = preflight.reviewers;
       } catch (e) {
         if (!dryRun) throw e;
-        notes.push(`GitHub CLI check would fail in a real run: ${e.message}`);
+        notes.push(`PR preflight would fail in a real run: ${e.message}`);
       }
     }
 
@@ -170,7 +178,7 @@ export async function runRelease({
     });
     const plan = {
       config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount: rawCommits.length,
-      branch, title, body, dryRun, notes,
+      branch, title, body, dryRun, notes, reviewers,
     };
 
     at('display plan');
@@ -220,7 +228,7 @@ export async function runRelease({
         {
           repo: ghRepo, base: productionBranch, head: branch, title, body,
           draft: config.pullRequest.draft, labels: config.pullRequest.labels,
-          reviewers: config.pullRequest.reviewers, assignees: config.pullRequest.assignees,
+          reviewers, assignees: config.pullRequest.assignees,
         },
         { logger },
       );

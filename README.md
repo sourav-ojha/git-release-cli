@@ -126,7 +126,7 @@ Breaking Changes · Features (`feat`) · Bug Fixes (`fix`) · Performance Improv
 
 1. Parse arguments, load and validate config (CLI overrides applied first).
 2. Verify the Git repository and (optionally) a clean working tree.
-3. Verify the remote, and `gh` installation/authentication/repository when a PR is requested.
+3. Verify the remote, and `gh` installation/authentication/repository when a PR is requested. Check that every configured label exists and every reviewer/assignee can be assigned in the repository.
 4. Fetch the remote (real runs only).
 5. Resolve `<remote>/<base>` and `<remote>/<production>`; confirm both exist on the remote and match local tracking refs.
 6. Resolve the cutoff: `--commit` (validated hex, must exist) or the latest base commit. It is printed.
@@ -146,6 +146,7 @@ The release branch is created **without switching** your current branch (`git br
 - **Detached HEAD** is fine, since no branch switch happens; it is noted in the plan.
 - **No overwrites:** an existing local or remote branch with the generated name aborts the run. Pushes never force.
 - **Empty range:** previewable, but a real run refuses ("Nothing to release").
+- **PR preflight:** labels, reviewers and assignees are checked with `gh` before anything is created, so a typo cannot fail `gh pr create` after the branch is pushed. Labels match case-insensitively; team reviewers (`org/team`) are not verified and are noted; a reviewer who is the PR author (the `gh` user) is dropped with a note, since GitHub rejects that request. In dry-run a failing check becomes a note.
 - **Pull requests:** an existing open PR for the same head/base is reported and reused (no duplicate). A merged PR for the head aborts; a closed one produces a warning and a new PR. PR bodies are passed through a private temp file that is always removed. PRs are never merged and branches never deleted.
 - **Partial failures:** if the branch exists but a later step fails, the error names the failed step and lists what was left in place. Nothing is rolled back automatically.
 - Processes are spawned with argument arrays (no shell), with timeouts; config never holds secrets.
@@ -163,7 +164,8 @@ The release branch is created **without switching** your current branch (`git br
 | `already exists locally/on remote` | Branch names are per-second; retry, or change prefix/format. |
 | `GitHub CLI is not authenticated` | `gh auth login`. |
 | `gh ... could not resolve this repository` | Ensure the remote is on GitHub; with several remotes run `gh repo set-default`. |
-| Label/reviewer error after push | The branch stays pushed; create the PR manually or fix the label and re-run (a new branch is cut). |
+| `Missing labels: ...` / `unknown users: ...` | Create the label (`gh label create <name>`) or fix `pullRequest.labels` / `reviewers` / `assignees`. Nothing was created. |
+| `gh pr create` fails after push | The branch stays pushed (the error lists it). Fix the cause, then create the PR manually or re-run (a new branch is cut). |
 | `Confirmation required but no interactive terminal` | Pass `--yes`. |
 | Config error exit code `2` | See the listed property paths. |
 
