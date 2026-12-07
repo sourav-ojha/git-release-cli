@@ -17,9 +17,9 @@ export class GitClient {
   }
 
   /** Run git; resolves with { stdout, stderr, code } regardless of exit code. */
-  async tryExec(args, { timeout = this.timeout, input } = {}) {
+  async tryExec(args, { timeout = this.timeout, input, env } = {}) {
     this.logger?.debug(`git ${describe(args)}`);
-    return this.runner('git', args, { cwd: this.cwd, env: GIT_ENV, timeout, input });
+    return this.runner('git', args, { cwd: this.cwd, env: { ...GIT_ENV, ...env }, timeout, input });
   }
 
   /** Run git; throws GitError on non-zero exit. Returns trimmed stdout. */

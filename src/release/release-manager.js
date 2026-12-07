@@ -17,6 +17,7 @@ import { ensurePullRequest, renderTitle } from '../github/pull-request.js';
 import { createNullLogger } from '../utils/logger.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
 import { assertBranchAvailable, generateBranchName } from './release-branch.js';
+import { createFileCommit, formatSection, insertSection, readFileAt } from './changelog-file.js';
 import { filterReleasedCommits } from './released-commits.js';
 import { bumpFor, latestVersionTag, nextVersion } from './version.js';
 import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-summary.js';
@@ -198,13 +199,18 @@ export async function runRelease({
     const title = renderTitle(config.pullRequest.title, {
       date: now, branch, commit: cutoff.slice(0, 7), version: version.tag, utc: config.release.timezone === 'utc',
     });
+    const changelogFile = config.changelog.file;
+    const changelogCommitMessage = `chore(release): ${version.tag}`;
+    if (changelogFile) {
+      notes.push(`After merging, merge ${productionBranch} back into ${baseBranch}: the ${changelogFile} commit exists only on the release branch, and the next release requires it in ${baseBranch}.`);
+    }
     const { body, truncated } = buildPullRequestBody({
       branch, base: baseBranch, production: productionBranch, cutoff, commitCount, markdown, version,
     });
     if (truncated) notes.push("PR description truncated to fit GitHub's limit; use --notes-file for the full notes.");
     const plan = {
       config, repoRoot, baseSha, productionSha, cutoff, cutoffSource, commitCount,
-      branch, title, body, dryRun, notes, reviewers, version,
+      branch, title, body, dryRun, notes, reviewers, version, changelogFile, changelogCommitMessage,
     };
 
     at('display plan');
@@ -238,13 +244,28 @@ export async function runRelease({
       if (!ok) throw new UserAbortError();
     }
 
-    at('create release branch');
-    await createBranchAt(git, branch, cutoff);
-    state.branchCreated = true;
-    if ((await resolveRefSha(git, `refs/heads/${branch}`)) !== cutoff) {
-      throw new ReleaseError(`Branch ${branch} was created but does not point at the cutoff ${cutoff}.`);
+    let head = cutoff;
+    if (changelogFile) {
+      at('create changelog commit');
+      const current = await readFileAt(git, cutoff, changelogFile);
+      const section = formatSection({ tag: version.tag, date: now, utc: config.release.timezone === 'utc', markdown });
+      head = await createFileCommit(git, {
+        parent: cutoff,
+        file: changelogFile,
+        content: insertSection(current?.content ?? null, section),
+        mode: current?.mode,
+        message: changelogCommitMessage,
+      });
+      logger.success(`Created ${changelogCommitMessage} (${head.slice(0, 12)}) on top of the cutoff`);
     }
-    logger.success(`Created local branch ${branch} at ${cutoff.slice(0, 12)}`);
+
+    at('create release branch');
+    await createBranchAt(git, branch, head);
+    state.branchCreated = true;
+    if ((await resolveRefSha(git, `refs/heads/${branch}`)) !== head) {
+      throw new ReleaseError(`Branch ${branch} was created but does not point at ${head}.`);
+    }
+    logger.success(`Created local branch ${branch} at ${head.slice(0, 12)}`);
 
     let pullRequest = null;
     if (config.options.pushBranch) {
@@ -257,8 +278,8 @@ export async function runRelease({
     if (config.options.createPullRequest) {
       at('create pull request');
       const pushedSha = await remoteBranchSha(git, remote, branch);
-      if (pushedSha !== cutoff) {
-        throw new ReleaseError(`Remote branch ${remote}/${branch} is not at the cutoff commit after push.`);
+      if (pushedSha !== head) {
+        throw new ReleaseError(`Remote branch ${remote}/${branch} is not at the release head after push.`);
       }
       pullRequest = await ensurePullRequest(
         gh,
@@ -275,8 +296,8 @@ export async function runRelease({
 
     at('summary');
     logger.plain('');
-    logger.plain(formatFinalSummary({ branch, cutoff, commitCount, pushed: state.pushed, pullRequest, config }));
-    return { dryRun: false, plan, branch, cutoff, version, pullRequest, pushed: state.pushed, notesFile };
+    logger.plain(formatFinalSummary({ branch, cutoff: head, commitCount, pushed: state.pushed, pullRequest, config }));
+    return { dryRun: false, plan, branch, cutoff, head, version, pullRequest, pushed: state.pushed, notesFile };
   } catch (error) {
     throw annotate(error, step, state, config);
   }

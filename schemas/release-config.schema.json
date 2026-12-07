@@ -150,6 +150,20 @@
           "default": true,
           "type": "boolean"
         },
+        "file": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9._/-]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "exclude": {
           "default": [],
           "type": "array",

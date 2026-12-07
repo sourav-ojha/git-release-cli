@@ -12,6 +12,7 @@
 - Configurable release notes: `changelog.exclude`, `hiddenTypes`, `headings` and `typeAliases`.
 - Release notes link commit hashes and `#123` references to the hosted repository (`changelog.links`, default on).
 - `--json` output for `release` and `publish`, `--notes-file` for `release`, and automatic use of `release.config.json` at the repository root when `--config` is omitted.
+- Optional `changelog.file`: the release branch gets a `chore(release): <tag>` commit that adds the notes to a CHANGELOG file (merge production back into base after releasing).
 - Pushes use `--no-follow-tags`, so `push.followTags` can no longer push unrelated local tags along with the release branch.
 
 ## 0.1.0 — 2026-11-19

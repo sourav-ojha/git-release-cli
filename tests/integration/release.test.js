@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -184,6 +184,70 @@ describe('links in release notes', () => {
     githubLike();
     const { plan } = await release({ changelog: { links: false }, options: { dryRun: true } });
     expect(plan.body).toContain(`Crash (#42) (${sha.slice(0, 7)})`);
+  });
+});
+
+describe('changelog.file', () => {
+  const IDENTITY = { GIT_AUTHOR_NAME: 'Rel', GIT_AUTHOR_EMAIL: 'rel@example.test', GIT_COMMITTER_NAME: 'Rel', GIT_COMMITTER_EMAIL: 'rel@example.test' };
+  beforeEach(() => Object.assign(process.env, IDENTITY));
+  afterEach(() => {
+    for (const k of Object.keys(IDENTITY)) delete process.env[k];
+  });
+  const withFile = (over = {}) => ({ changelog: { file: 'CHANGELOG.md' }, ...over });
+
+  it('adds a CHANGELOG commit on top of the cutoff without touching the checkout', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    const before = { dev: fx.git('rev-parse', 'dev'), status: fx.git('status', '--porcelain') };
+    const result = await release(withFile());
+    expect(result.head).not.toBe(result.cutoff);
+    expect(fx.git('rev-parse', `${BRANCH}^`)).toBe(result.cutoff);
+    expect(fx.git('rev-parse', BRANCH)).toBe(result.head);
+    expect(git(fx.remote, 'rev-parse', `refs/heads/${BRANCH}`)).toBe(result.head);
+    expect(fx.git('log', '-1', '--format=%s', BRANCH)).toBe('chore(release): v0.1.0');
+    expect(fx.git('diff', '--name-only', `${BRANCH}^`, BRANCH)).toBe('CHANGELOG.md');
+    const content = fx.git('show', `${BRANCH}:CHANGELOG.md`);
+    expect(content).toMatch(/^# Changelog\n\n## v0\.1\.0 — \d{4}-\d{2}-\d{2}\n\n### Features\n\n- Big thing/);
+    expect(fx.git('rev-parse', 'dev')).toBe(before.dev);
+    expect(fx.git('status', '--porcelain')).toBe(before.status);
+    expect(fx.git('symbolic-ref', '--short', 'HEAD')).toBe('dev');
+    expect(result.plan.notes.join('\n')).toMatch(/merge main back into dev/);
+  });
+
+  it('preserves existing CHANGELOG content below the new section', async () => {
+    writeFileSync(path.join(fx.work, 'CHANGELOG.md'), '# Changelog\n\n## v0.0.1 — 2026-01-01\n\n- old\n');
+    fx.git('add', 'CHANGELOG.md');
+    fx.commit('docs: start changelog');
+    fx.pushDev();
+    await release(withFile());
+    const content = fx.git('show', `${BRANCH}:CHANGELOG.md`);
+    expect(content).toMatch(/^# Changelog\n\n## v0\.1\.0 — [\s\S]*\n\n## v0\.0\.1 — 2026-01-01\n\n- old$/);
+    expect(content).toContain('- old');
+  });
+
+  it('refuses a changelog path that is a symlink, before creating anything', async () => {
+    symlinkSync('docs/notes.md', path.join(fx.work, 'CHANGELOG.md'));
+    fx.git('add', 'CHANGELOG.md');
+    fx.commit('chore: link changelog');
+    fx.pushDev();
+    await expect(release(withFile())).rejects.toThrow(/CHANGELOG.md" is not a regular file/);
+    expect(fx.git('branch', '--list', 'release/*')).toBe('');
+  });
+
+  it('creates the file in a directory that does not exist yet', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    await release({ changelog: { file: 'docs/CHANGELOG.md' } });
+    expect(fx.git('show', `${BRANCH}:docs/CHANGELOG.md`)).toMatch(/^# Changelog\n\n## v0\.1\.0/);
+  });
+
+  it('dry-run with changelog.file mutates nothing and shows the extra commit', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    const before = fx.snapshot();
+    const result = await release(withFile({ options: { dryRun: true, createPullRequest: false } }));
+    expect(fx.snapshot()).toEqual(before);
+    expect(formatPlan(result.plan)).toMatch(/commit "chore\(release\): v0\.1\.0" updating CHANGELOG\.md/);
   });
 });
 

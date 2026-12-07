@@ -28,6 +28,7 @@
   "changelog": {
     "includeMerges": false,
     "links": true,
+    "file": null,
     "exclude": [],
     "hiddenTypes": [],
     "headings": {},

@@ -101,6 +101,16 @@ const changelogSchema = z
   .object({
     includeMerges: z.boolean().default(false),
     links: z.boolean().default(true),
+    file: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[A-Za-z0-9._/-]+$/, 'changelog.file may only contain letters, digits, ".", "_", "-" and "/"')
+      .refine((v) => !v.startsWith('/') && !v.startsWith('-') && !v.endsWith('/') && !v.split('/').includes('..'), {
+        message: 'changelog.file must be a relative path inside the repository',
+      })
+      .nullable()
+      .default(null),
     exclude: z.array(z.string().min(1).max(500).refine(isRegex, 'is not a valid regular expression')).default([]),
     hiddenTypes: z.array(commitType.refine((t) => t.toLowerCase() !== BREAKING_KEY, 'breaking changes cannot be hidden')).default([]),
     headings: z.partialRecord(z.enum(CATEGORY_KEYS), z.string().min(1).max(100)).default({}),

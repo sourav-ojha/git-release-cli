@@ -105,7 +105,7 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
   "release": { "baseBranch": "dev", "productionBranch": "main", "branchPrefix": "release", "branchTimestampFormat": "YYYYMMDD-HHmmss", "productionMergeStyle": "merge", "timezone": "local", "tagPrefix": "v", "initialVersion": "0.1.0" },
   "pullRequest": { "title": "Release: {date}", "draft": false, "labels": ["release"], "reviewers": [], "assignees": [], "includeCommitAuthors": false },
   "git": { "remote": "origin", "fetchBeforeRelease": true, "requireCleanWorkingTree": true },
-  "changelog": { "includeMerges": false, "links": true, "exclude": [], "hiddenTypes": [], "headings": {}, "typeAliases": {} },
+  "changelog": { "includeMerges": false, "links": true, "file": null, "exclude": [], "hiddenTypes": [], "headings": {}, "typeAliases": {} },
   "options": { "dryRun": true, "pushBranch": true, "createPullRequest": true }
 }
 ```
@@ -130,6 +130,7 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `git.requireCleanWorkingTree` | `true` | Fail on any uncommitted or untracked file. |
 | `changelog.includeMerges` | `false` | Include merge commits in notes. |
 | `changelog.links` | `true` | Link each short hash to its commit and `#123` references to the issue/PR, using the web URL derived from the configured remote URL (`git@host:owner/repo`, `ssh://`, `https://`; credentials and ports dropped). Local-path remotes and SSH host aliases (`git@github-work:o/r`) get no links. Link shapes (`/commit/`, `/issues/`) follow GitHub. |
+| `changelog.file` | `null` | Path (relative to the repository root) of a changelog to update, e.g. `CHANGELOG.md`. The release branch then gets one extra commit, `chore(release): <tag>`, on top of the cutoff, adding a `## <tag> — YYYY-MM-DD` section with the notes (below the file's `#` title; the file is created if missing). It is built with a temporary index, so your checkout is never touched. Needs a Git author/committer identity. **After the release PR is merged, merge the production branch back into the base branch**, otherwise the next release fails the ancestry (or, in squash mode, the revert) check because that commit is missing from base. |
 | `changelog.exclude` | `[]` | Regular expressions tested against each commit's first line; matching commits are dropped entirely (not counted, not in notes, no version bump). Case-sensitive, e.g. `["^chore\\(release\\)", "^Bump "]`. The plan notes how many were excluded. |
 | `changelog.hiddenTypes` | `[]` | Commit types or section keys left out of the notes (e.g. `["chore", "ci"]`). They still count for the version bump. Breaking changes are never hidden. |
 | `changelog.headings` | `{}` | Rename sections by key: `breaking feat fix perf refactor docs test build ci chore style revert other`, e.g. `{ "feat": "New Features" }`. |
@@ -167,6 +168,8 @@ Each release suggests the next version. The current version is the highest `<tag
 9. Ask for confirmation (or `--yes`).
 10. `git branch --no-track <branch> <cutoff>`, then `git push --no-follow-tags --set-upstream <remote> refs/heads/<branch>:refs/heads/<branch>` (only the branch, even with `push.followTags`), then `gh pr create`.
 11. Print a summary and the PR URL.
+
+With `changelog.file` set, step 10 first creates the `chore(release): <tag>` commit on top of the cutoff and points the branch at it instead of the cutoff.
 
 The release branch is created **without switching** your current branch (`git branch`, not `git switch -c`), so your checkout and working tree are never disturbed. It points at exactly the cutoff commit.
 

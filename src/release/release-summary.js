@@ -43,7 +43,12 @@ export function plannedOperations(plan) {
   const { remote } = config.git;
   const ops = [];
   if (config.git.fetchBeforeRelease) ops.push(`git fetch ${remote}`);
-  ops.push(`git branch --no-track ${branch} ${cutoff}`);
+  if (plan.changelogFile) {
+    ops.push(`commit "${plan.changelogCommitMessage}" updating ${plan.changelogFile} on top of ${cutoff.slice(0, 12)} (temporary index; checkout untouched)`);
+    ops.push(`git branch --no-track ${branch} <that commit>`);
+  } else {
+    ops.push(`git branch --no-track ${branch} ${cutoff}`);
+  }
   if (config.options.pushBranch) ops.push(`git push --no-follow-tags --set-upstream ${remote} refs/heads/${branch}:refs/heads/${branch}`);
   if (config.options.createPullRequest) {
     const pr = config.pullRequest;
@@ -76,7 +81,7 @@ export function formatPlan(plan) {
     `  PR:          ${config.options.createPullRequest ? `${branch} -> ${config.release.productionBranch}${config.pullRequest.draft ? ' (draft)' : ''}` : 'not requested'}`,
     '',
     dryRun ? 'Operations that would run:' : 'Operations:',
-    ...plannedOperations({ config, branch, cutoff, title, reviewers }).map((op, i) => `  ${i + 1}. ${op}`),
+    ...plannedOperations({ config, branch, cutoff, title, reviewers, changelogFile: plan.changelogFile, changelogCommitMessage: plan.changelogCommitMessage }).map((op, i) => `  ${i + 1}. ${op}`),
   ];
   if (config.options.createPullRequest) lines.push('', `PR title: ${title}`);
   lines.push('', config.options.createPullRequest ? 'PR description:' : 'Release notes:', '', ...body.split('\n').map((l) => `  | ${l}`));
