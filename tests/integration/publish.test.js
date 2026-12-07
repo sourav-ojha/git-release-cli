@@ -17,7 +17,7 @@ const ENV_KEYS = ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_PR_VIEW', 'GH_FAKE_
 
 const prJson = (over = {}) => ({
   number: 5, url: 'https://github.com/acme/widgets/pull/5', state: 'MERGED', headRefName: HEAD, baseRefName: 'main',
-  mergeCommit: { oid: mergeSha }, mergedAt: '2026-11-20T00:00:00Z', body: BODY, ...over,
+  mergeCommit: { oid: mergeSha }, mergedAt: '2026-11-20T00:00:00Z', body: BODY, isCrossRepository: false, author: { login: 'release-bot' }, ...over,
 });
 
 beforeEach(() => {
@@ -59,7 +59,7 @@ describe('publish', () => {
   it('tags the merge commit and creates a GitHub release', async () => {
     const result = await publish();
     expect(result).toMatchObject({ dryRun: false, tag: 'v1.3.0', sha: mergeSha, releaseUrl: 'https://github.com/acme/widgets/releases/tag/v1.3.0' });
-    expect(result.pullRequest).toEqual({ number: 5, url: 'https://github.com/acme/widgets/pull/5' });
+    expect(result.pullRequest).toEqual({ number: 5, url: 'https://github.com/acme/widgets/pull/5', author: 'release-bot' });
     expect(remoteTag('v1.3.0')).toBe(mergeSha);
     expect(fx.git('cat-file', '-t', 'refs/tags/v1.3.0')).toBe('tag'); // annotated
     const create = calls().find((c) => c.args[0] === 'release' && c.args[1] === 'create');

@@ -101,7 +101,7 @@ export async function runPublish({
     const releaseNotes = pullRequest.body.replace(new RegExp(`${VERSION_MARKER.source}\\r?\\n?`), '').trim();
     at('display plan');
     logger.plain(formatPublishPlan({ dryRun, repo, pullRequest, tag, sha, remote, notes }));
-    const summary = { tag, sha, pullRequest: { number: pullRequest.number, url: pullRequest.url } };
+    const summary = { tag, sha, pullRequest: { number: pullRequest.number, url: pullRequest.url, author: pullRequest.author?.login ?? null } };
     if (dryRun) {
       logger.plain('');
       logger.success('Dry run complete. No tag or release was created.');
@@ -138,7 +138,7 @@ function formatPublishPlan({ dryRun, repo, pullRequest, tag, sha, remote, notes 
     dryRun ? 'PUBLISH PLAN — DRY RUN (no changes will be made)' : 'PUBLISH PLAN',
     '',
     `  Repository:    ${repo}`,
-    `  Pull request:  #${pullRequest.number} ${pullRequest.url} (${pullRequest.headRefName})`,
+    `  Pull request:  #${pullRequest.number} ${pullRequest.url} (${pullRequest.headRefName}, by ${pullRequest.author?.login ?? 'unknown'})`,
     `  Tag:           ${tag} at ${sha}`,
     '',
     dryRun ? 'Operations that would run:' : 'Operations:',

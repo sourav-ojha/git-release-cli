@@ -160,7 +160,7 @@ describe('assertPullRequestTargets', () => {
 describe('findMergedReleasePullRequest', () => {
   const merged = (over = {}) => ({
     number: 5, url: 'https://x/pull/5', state: 'MERGED', headRefName: 'release/20261119-103000', baseRefName: 'main',
-    mergeCommit: { oid: 'a'.repeat(40) }, mergedAt: '2026-11-20T00:00:00Z', body: 'b', ...over,
+    mergeCommit: { oid: 'a'.repeat(40) }, mergedAt: '2026-11-20T00:00:00Z', body: 'b', isCrossRepository: false, ...over,
   });
   it('picks the most recently merged release PR into the base', async () => {
     const gh = fakeGh(() => JSON.stringify([
@@ -173,6 +173,20 @@ describe('findMergedReleasePullRequest', () => {
     expect(pr.number).toBe(2);
     const args = gh.exec.mock.calls[0][0];
     expect(args.slice(0, 8)).toEqual(['pr', 'list', '--repo', 'o/r', '--state', 'merged', '--base', 'main']);
+  });
+  it('ignores release-named PRs from forks', async () => {
+    const gh = fakeGh(() => JSON.stringify([
+      merged({ number: 7, mergedAt: '2026-11-30T00:00:00Z', isCrossRepository: true }),
+      merged({ number: 2, mergedAt: '2026-11-21T00:00:00Z', isCrossRepository: false }),
+    ]));
+    expect((await findMergedReleasePullRequest(gh, { repo: 'o/r', base: 'main', branchPrefix: 'release' })).number).toBe(2);
+    expect(gh.exec.mock.calls[0][0].join(' ')).toMatch(/isCrossRepository/);
+  });
+  it('--pr refuses fork PRs and non-release branches', async () => {
+    const view = (pr) => fakeGh(() => JSON.stringify(pr));
+    const opts = { repo: 'o/r', base: 'main', branchPrefix: 'release', number: 5 };
+    await expect(findMergedReleasePullRequest(view(merged({ isCrossRepository: true })), opts)).rejects.toThrow(/comes from a fork/);
+    await expect(findMergedReleasePullRequest(view(merged({ headRefName: 'feature/x' })), opts)).rejects.toThrow(/not a release branch \(release\/\*\)/);
   });
   it('fails clearly when none is found', async () => {
     const gh = fakeGh(() => '[]');

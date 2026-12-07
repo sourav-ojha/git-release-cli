@@ -75,7 +75,7 @@ export async function ensurePullRequest(gh, params, { logger } = {}) {
   }
 }
 
-const MERGED_FIELDS = 'number,url,state,headRefName,baseRefName,mergeCommit,mergedAt,body';
+const MERGED_FIELDS = 'number,url,state,headRefName,baseRefName,mergeCommit,mergedAt,body,isCrossRepository,author';
 
 function parseJson(out, what) {
   try {
@@ -88,6 +88,8 @@ function parseJson(out, what) {
 /**
  * The merged release PR to publish: PR `number` when given (must be merged into `base`),
  * otherwise the most recently merged PR from a `<branchPrefix>/...` branch into `base`.
+ * Only same-repository PRs qualify: a fork's author could name a branch `release/...` and
+ * edit the description (and so the version marker) after the merge.
  * @returns {Promise<{number:number,url:string,headRefName:string,mergeCommit:{oid:string},body:string}>}
  */
 export async function findMergedReleasePullRequest(gh, { repo, base, branchPrefix, number }) {
@@ -101,6 +103,12 @@ export async function findMergedReleasePullRequest(gh, { repo, base, branchPrefi
     if (pr.baseRefName !== base) {
       throw new GitHubError(`Pull request #${number} targets "${pr.baseRefName}", not "${base}".`);
     }
+    if (pr.isCrossRepository !== false) {
+      throw new GitHubError(`Pull request #${number} comes from a fork; only release branches in ${repo} can be published.`);
+    }
+    if (!pr.headRefName?.startsWith(`${branchPrefix}/`)) {
+      throw new GitHubError(`Pull request #${number} is from "${pr.headRefName}", not a release branch (${branchPrefix}/*).`);
+    }
     return pr;
   }
   const list = parseJson(
@@ -108,7 +116,7 @@ export async function findMergedReleasePullRequest(gh, { repo, base, branchPrefi
     'gh pr list',
   ) ?? [];
   const candidates = list
-    .filter((pr) => pr.baseRefName === base && pr.headRefName?.startsWith(`${branchPrefix}/`))
+    .filter((pr) => pr.baseRefName === base && pr.isCrossRepository === false && pr.headRefName?.startsWith(`${branchPrefix}/`))
     .sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)));
   if (!candidates.length) {
     throw new GitHubError(`No merged release pull request (${branchPrefix}/* -> ${base}) found.`, {

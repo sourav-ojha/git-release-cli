@@ -82,7 +82,7 @@ describe('release-cli binary', () => {
     const sha = fx.git('rev-parse', 'HEAD');
     fx.git('switch', '-q', 'dev');
     const cfg = writeConfig(fx.root, { release: { baseBranch: 'dev', productionBranch: 'main' } });
-    const pr = { number: 5, url: 'https://github.com/acme/widgets/pull/5', state: 'MERGED', headRefName: 'release/x', baseRefName: 'main', mergeCommit: { oid: sha }, mergedAt: '2026-11-20T00:00:00Z', body: '<!-- release-cli:version=0.2.0 -->\nnotes' };
+    const pr = { number: 5, url: 'https://github.com/acme/widgets/pull/5', state: 'MERGED', headRefName: 'release/x', baseRefName: 'main', mergeCommit: { oid: sha }, mergedAt: '2026-11-20T00:00:00Z', isCrossRepository: false, body: '<!-- release-cli:version=0.2.0 -->\nnotes' };
     const r = await cli(['publish', '--config', cfg, '-C', fx.work], {
       env: { PATH: `${FAKE}${path.delimiter}${process.env.PATH}`, GH_FAKE_PR_LIST: JSON.stringify([pr]) },
     });
