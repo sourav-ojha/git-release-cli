@@ -249,3 +249,22 @@ describe('reading history whatever the Git configuration', () => {
     expect(r.stdout.trim()).toBe('143 1');
   });
 });
+
+it('does not look up remote version tags one by one when the clone already has them', async () => {
+  fx.git('switch', '-q', '-c', 'other', fx.init);
+  fx.commit('feat: elsewhere');
+  for (let i = 0; i < 5; i++) fx.git('tag', `v9.0.${i}`);
+  fx.git('push', '-q', 'origin', '--tags');
+  fx.git('switch', '-q', 'dev');
+  fx.commit('fix: x');
+  fx.pushDev();
+  const other = fx.git('rev-parse', 'other');
+  const lookups = [];
+  const runner = (cmd, args, opts) => {
+    if (args.some((a) => a.startsWith(other))) lookups.push(args);
+    return run(cmd, args, opts);
+  };
+  const { plan } = await release({ options: { dryRun: true } }, { runner });
+  expect(plan.version.previous).toBeNull();
+  expect(lookups).toEqual([]);
+});

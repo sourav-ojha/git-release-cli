@@ -17,19 +17,18 @@ export const interruptSignal = interruption.signal;
  */
 export function interrupt(signal) {
   interruption.abort(new InterruptedError(signal, os.constants.signals[signal]));
-  for (const child of running) stop(child);
+  for (const stop of running) stop();
 }
 
-function stop(child) {
-  child.kill('SIGTERM');
-  setTimeout(() => child.kill('SIGKILL'), 5000).unref();
-}
-
-/** How long to wait for output after a program was stopped: a helper it started may hold the pipes. */
-const PIPE_GRACE_MS = 500;
+/**
+ * How long to wait for more output once a program has ended. A helper it started (a background
+ * process of a Git hook, for example) can hold the pipes open for much longer.
+ */
+const PIPE_GRACE_MS = 2000;
+const PIPE_GRACE_STOPPED_MS = 500;
 
 /** Git and gh can print a remote URL with its credentials ("git@", a plain SSH user, is kept). */
-const redact = (text) => text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?!git@)[^\s/@]+@/gi, '$1***@');
+const redact = (text) => text.replace(/(:\/\/)(?!git@)[^\s/]+@/g, '$1***@');
 
 /**
  * Run a program without a shell. Arguments are always passed as an array.
@@ -53,22 +52,45 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
       return;
     }
 
-    running.add(child);
+    let exited = false;
+    let stopping = false;
+    let pipeTimer;
+    const closePipesIn = (ms) => {
+      clearTimeout(pipeTimer);
+      // setImmediate: read what has already arrived before giving up on the rest
+      pipeTimer = setTimeout(() => setImmediate(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }), ms);
+    };
+    const stop = () => {
+      stopping = true;
+      if (exited) {
+        closePipesIn(PIPE_GRACE_STOPPED_MS);
+        return;
+      }
+      child.kill('SIGTERM');
+      setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+    };
+
+    running.add(stop);
     const out = [];
     const err = [];
     let timedOut = false;
     let settled = false;
     const timer = timeout
       ? setTimeout(() => {
+          if (exited) return; // it finished in time; only its output is being awaited
           timedOut = true;
-          stop(child);
+          stop();
         }, timeout)
       : null;
 
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
-      running.delete(child);
+      running.delete(stop);
+      clearTimeout(pipeTimer);
       if (timer) clearTimeout(timer);
       fn(value);
     };
@@ -86,11 +108,8 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
       }
     });
     child.on('exit', () => {
-      if (!timedOut && !interruptSignal.aborted) return;
-      setTimeout(() => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-      }, PIPE_GRACE_MS);
+      exited = true;
+      closePipesIn(stopping ? PIPE_GRACE_STOPPED_MS : PIPE_GRACE_MS);
     });
     child.on('close', (code, signal) => {
       if (interruptSignal.aborted && code !== 0) {

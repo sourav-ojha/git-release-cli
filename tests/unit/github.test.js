@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { buildCreateArgs, ensurePullRequest, findMergedReleasePullRequest, findPullRequests, renderTitle } from '../../src/github/pull-request.js';
 import { GitHubClient } from '../../src/github/client.js';
-import { assertPullRequestTargets } from '../../src/github/preflight.js';
+import { GitClient } from '../../src/git/client.js';
+import { assertPullRequestTargets, assertRemoteIsRepository } from '../../src/github/preflight.js';
 import { run } from '../../src/utils/command-runner.js';
 
 describe('renderTitle', () => {
@@ -257,5 +258,60 @@ describe('findMergedReleasePullRequest', () => {
       .rejects.toThrow(/not merged/);
     await expect(findMergedReleasePullRequest(view(merged({ baseRefName: 'dev' })), { repo: 'o/r', base: 'main', branchPrefix: 'release', number: 5 }))
       .rejects.toThrow(/targets "dev", not "main"/);
+  });
+});
+
+describe('assertRemoteIsRepository', () => {
+  const check = ({ fetch, push = fetch, host = 'github.com', ssh = {}, renamed = null }) => {
+    const git = new GitClient({
+      runner: async (cmd, args) => {
+        const ok = (lines) => ({ code: 0, stdout: `${[lines].flat().join('\n')}\n`, stderr: '' });
+        if (cmd === 'ssh') return ok(['user git', `hostname ${ssh[args.at(-1)] ?? args.at(-1)}`]);
+        // without --all, git prints only the first push URL
+        return ok(args.includes('--push') ? [push].flat().slice(0, args.includes('--all') ? undefined : 1) : fetch);
+      },
+    });
+    const gh = { host, canonicalRepository: async () => renamed };
+    return assertRemoteIsRepository(gh, git, { remote: 'origin', repo: 'acme/widgets' });
+  };
+  const GH = 'https://github.com/acme/widgets';
+  const LAB = 'https://gitlab.com/acme/widgets';
+
+  it('accepts the same repository over HTTPS and SSH', async () => {
+    await expect(check({ fetch: GH })).resolves.toBeUndefined();
+    await expect(check({ fetch: 'git@github.com:Acme/Widgets.git' })).resolves.toBeUndefined();
+    await expect(check({ fetch: 'ssh://git@ssh.github.com:443/acme/widgets' })).resolves.toBeUndefined();
+    await expect(check({ fetch: 'https://ghe.example.com:8443/acme/widgets', host: 'ghe.example.com:8443' })).resolves.toBeUndefined();
+  });
+  it('refuses the same name on another host', async () => {
+    await expect(check({ fetch: LAB })).rejects.toThrow('Remote "origin" is gitlab.com/acme/widgets, but gh uses github.com/acme/widgets.');
+    await expect(check({ fetch: 'git@gitlab.com:acme/widgets.git' })).rejects.toThrow(/gitlab\.com/);
+  });
+  it('follows SSH host aliases', async () => {
+    const ssh = { 'github.com-work': 'github.com', gh: 'ssh.github.com', lab: 'gitlab.com' };
+    await expect(check({ fetch: 'git@github.com-work:acme/widgets.git', ssh })).resolves.toBeUndefined();
+    await expect(check({ fetch: 'git@gh:acme/widgets.git', ssh })).resolves.toBeUndefined();
+    await expect(check({ fetch: 'git@lab:acme/widgets.git', ssh })).rejects.toThrow(/gitlab\.com/);
+  });
+  it('accepts a renamed repository', async () => {
+    await expect(check({ fetch: 'https://github.com/old/name', renamed: 'acme/widgets' })).resolves.toBeUndefined();
+    await expect(check({ fetch: 'https://github.com/old/name' })).rejects.toThrow('Remote "origin" is old/name, but gh uses acme/widgets.');
+  });
+  it('allows mirrors as long as one push URL is the repository', async () => {
+    await expect(check({ fetch: GH, push: [LAB, GH] })).resolves.toBeUndefined();
+    await expect(check({ fetch: GH, push: [LAB, 'https://github.com/me/widgets'] })).rejects.toThrow(/gitlab\.com/);
+  });
+  it('allows fetching from a mirror', async () => {
+    await expect(check({ fetch: LAB, push: [GH] })).resolves.toBeUndefined();
+  });
+  it('falls back to the fetch URL when a push URL names no hosted repository', async () => {
+    await expect(check({ fetch: GH, push: ['/srv/widgets.git'] })).resolves.toBeUndefined();
+    await expect(check({ fetch: LAB, push: ['/srv/widgets.git'] })).rejects.toThrow(/gitlab\.com/);
+  });
+  it('compares the first fetch URL, the one Git fetches from', async () => {
+    await expect(check({ fetch: [GH, 'https://gitlab.com/mirror/widgets'], push: ['/srv/a', '/srv/b'] })).resolves.toBeUndefined();
+  });
+  it('cannot compare local paths', async () => {
+    await expect(check({ fetch: '/srv/widgets.git' })).resolves.toBeUndefined();
   });
 });

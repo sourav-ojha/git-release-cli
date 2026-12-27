@@ -26,7 +26,13 @@ export const compareSemver = (a, b) => a.major - b.major || a.minor - b.minor ||
 export async function latestVersionTag(git, ref, tagPrefix, { remoteTags = new Map(), ignore } = {}) {
   const out = await git.exec(['tag', '--no-column', '--merged', ref, '--list', `${tagPrefix}*`]);
   const [local] = versionTags(out.split('\n').map((t) => t.trim()), tagPrefix, ignore);
-  for (const candidate of versionTags([...remoteTags.keys()], tagPrefix, ignore)) {
+  // `--merged` has already ruled on the tags this clone has
+  const known = await git.exec(['for-each-ref', '--format=%(refname:strip=2) %(objectname) %(*objectname)', `refs/tags/${tagPrefix}*`]);
+  const unknown = new Map(remoteTags);
+  for (const [tag, object, commit] of known.split('\n').map((line) => line.split(' '))) {
+    if (unknown.get(tag) === (commit || object)) unknown.delete(tag);
+  }
+  for (const candidate of versionTags([...unknown.keys()], tagPrefix, ignore)) {
     if (local && compareSemver(candidate.parsed, local.parsed) <= 0) break;
     const commit = remoteTags.get(candidate.tag);
     // a commit this clone does not have is not in the history of `ref`, which it does have

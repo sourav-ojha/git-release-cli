@@ -16,7 +16,7 @@ export function formatSection({ tag, date, utc = false, markdown }) {
 /**
  * Add the new section above the older ones: before the first heading below the title and
  * introduction, but after an "Unreleased" section, which stays on top. The title is a leading
- * level-1 heading that does not name a version. A file without headings gets the section first;
+ * level-1 heading that does not name a release. A file without headings gets the section first;
  * a missing file is created with a `# Changelog` title.
  * The file's line endings are kept.
  */
@@ -27,7 +27,7 @@ export function insertSection(existing, section) {
   const lines = existing.split(/\r?\n/);
   const headings = headingLines(lines);
   if (headings.length === 0) headings.push(0);
-  else if (/^\uFEFF?# (?!\[?v?\d+\.\d)/i.test(lines[headings[0]])) headings.shift();
+  else if (isTitle(lines[headings[0]])) headings.shift();
   if (/^## \[?unreleased\b/i.test(lines[headings[0]] ?? '')) {
     headings.shift();
     while (headings.length && !lines[headings[0]].startsWith('## ')) headings.shift();
@@ -39,12 +39,19 @@ export function insertSection(existing, section) {
   return eol === '\n' ? text : text.replace(/\n/g, eol);
 }
 
-/** Indexes of Markdown `#` headings, ignoring fenced code blocks. */
+/** "# Changelog" or "# Changes in 2.x", but not a release such as "# [1.1.0](…)" or "# 2024-02-01". */
+const isTitle = (line) => /^\uFEFF?# /.test(line)
+  && (/change|history|release notes/i.test(line) || !/\d+\.\d|\d{4}-\d{2}-\d{2}/.test(line));
+
+/** Indexes of Markdown `#` headings, ignoring fenced code blocks and HTML comments. */
 function headingLines(lines) {
   const found = [];
   let fenced = false;
+  let commented = false;
   lines.forEach((line, i) => {
-    if (/^ {0,3}(```|~~~)/.test(line)) fenced = !fenced;
+    if (commented) commented = !line.includes('-->');
+    else if (!fenced && /<!--(?!.*-->)/.test(line)) commented = true;
+    else if (/^ {0,3}(```|~~~)/.test(line)) fenced = !fenced;
     else if (!fenced && /^\uFEFF?#{1,6} /.test(line)) found.push(i);
   });
   return found;

@@ -143,7 +143,7 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `git.fetchBeforeRelease` | `true` | `git fetch <remote>` before a real run. |
 | `git.requireCleanWorkingTree` | `true` | Fail on any uncommitted or untracked file. |
 | `changelog.includeMerges` | `false` | Include merge commits in notes. |
-| `changelog.links` | `true` | Link each short hash to its commit and `#123` references to the issue/PR, using the web URL derived from the configured remote URL (`git@host:owner/repo`, `ssh://`, `https://`; credentials and ports dropped). Local-path remotes and SSH host aliases (`git@github-work:o/r`) get no links. Link shapes (`/commit/`, `/issues/`) follow GitHub. |
+| `changelog.links` | `true` | Link each short hash to its commit and `#123` references to the issue/PR, using the web URL derived from the configured remote URL (`git@host:owner/repo`, `ssh://`, `https://`; credentials and ports dropped). SSH host aliases (`git@github-work:o/r`) are looked up in your SSH configuration. Local-path remotes get no links. Link shapes (`/commit/`, `/issues/`) follow GitHub. |
 | `changelog.file` | `null` | Path (relative to the repository root) of a changelog to update, e.g. `CHANGELOG.md`. The release branch then gets one extra commit, `chore(release): <tag>`, on top of the cutoff, adding a `## <tag> — YYYY-MM-DD` section with the notes (the file is created if missing). It is built with a temporary index, so your checkout is never touched. Needs a Git author/committer identity. The section goes above the older ones, below the title, any introduction and an `Unreleased` section. **After the release PR is merged, merge the production branch back into the base branch**, otherwise the next release fails the ancestry (or, in squash mode, the revert) check because that commit is missing from base. |
 | `changelog.exclude` | `[]` | Regular expressions tested against each commit's first line; matching commits are dropped entirely (not counted, not in notes, no version bump). Case-sensitive, e.g. `["^chore\\(release\\)", "^Bump "]`. The plan notes how many were excluded. |
 | `changelog.hiddenTypes` | `[]` | Commit types or section keys left out of the notes (e.g. `["chore", "ci"]`). They still count for the version bump. Breaking changes are never hidden. |
@@ -217,7 +217,7 @@ The release branch is created **without switching** your current branch (`git br
 | `gh ... could not resolve this repository` | Ensure the remote is on GitHub; with several remotes run `gh repo set-default`. |
 | `Missing labels: ...` / `unknown users: ...` | Create the label (`gh label create <name>`) or fix `pullRequest.labels` / `reviewers` / `assignees`. Nothing was created. |
 | `gh pr create` fails after push | The branch stays pushed (the error lists it). If the error also lists a PR, finish that one. Otherwise fix the cause, then create the PR manually or re-run (a new branch is cut). |
-| `Remote "origin" is a/b, but gh uses c/d` | Usually a fork: run `gh repo set-default`, or point `git.remote` at the other remote. |
+| `Remote "origin" is a/b, but gh uses c/d` | Usually a fork, or a mirror on another host: run `gh repo set-default`, or point `git.remote` at the other remote. |
 | `is not above v…` / `already released as v…` | The version marker in the PR description was edited or is out of date. Correct it, then publish again. |
 | `Confirmation required but no interactive terminal` | Pass `--yes`. |
 | Config error exit code `2` | See the listed property paths. |

@@ -124,7 +124,7 @@ describe('publish', () => {
     process.env.GH_FAKE_PR_LIST = JSON.stringify([prJson({ mergeCommit: { oid: remoteOnly } })]);
     const result = await publish({ options: { dryRun: true } });
     expect(result).toMatchObject({ dryRun: true, sha: remoteOnly, tag: 'v1.3.0' });
-    expect(result.notes.join('\n')).toMatch(/not available locally yet/);
+    expect(result.notes.join('\n')).toMatch(/not in the local copy of "main" yet/);
     // a real run fetches first and succeeds
     const real = await publish();
     expect(remoteTag('v1.3.0')).toBe(remoteOnly);
@@ -304,4 +304,12 @@ describe('publish: incomplete clones', () => {
     const hosts = calls().filter((c) => ['pr', 'release'].includes(c.args[0])).map((c) => c.host);
     expect(new Set(hosts)).toEqual(new Set(['ghe.example.com']));
   });
+});
+
+it('a dry run with a stale production branch says so instead of failing', async () => {
+  fx.git('update-ref', 'refs/remotes/origin/main', `${mergeSha}^1`); // the commit is here, the branch is behind
+  const dry = await publish({ options: { dryRun: true } });
+  expect(dry.notes.join('\n')).toMatch(/not in the local copy of "main" yet/);
+  await expect(publish({ git: { fetchBeforeRelease: false } })).rejects.toThrow(/is not in the history of "main"/);
+  expect((await publish()).tag).toBe('v1.3.0');
 });

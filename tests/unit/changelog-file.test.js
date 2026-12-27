@@ -53,6 +53,17 @@ describe('insertSection', () => {
   it.each(['<!-- markdownlint-disable -->\n', '\n', '---\ntitle: x\n---\n\n'])('finds a title that is not on the first line (%j)', (lead) => {
     expect(insertSection(`${lead}# Changelog\n\n## 1.0.0\n`, SECTION)).toBe(`${lead}# Changelog\n\n${SECTION}\n## 1.0.0\n`);
   });
+  it.each(['# Version 1.1.0', '# my-pkg 1.1.0', '# 2024-02-01', '# v2.0'])('takes %s for a release, not the title', (heading) => {
+    const existing = `${heading}\n\n- old\n`;
+    expect(insertSection(existing, SECTION)).toBe(`${SECTION}\n${existing}`);
+  });
+  it.each(['# Changelog for v2.0', '# Release Notes 2024', '# My App 2'])('takes %s for the title', (title) => {
+    expect(insertSection(`${title}\n\n## 1.0.0\n`, SECTION)).toBe(`${title}\n\n${SECTION}\n## 1.0.0\n`);
+  });
+  it('ignores headings inside an HTML comment', () => {
+    const lead = '# Changelog\n\n<!-- one line -->\n<!--\n## Template\n\n- text\n-->\n\n';
+    expect(insertSection(`${lead}## 1.0.0\n`, SECTION)).toBe(`${lead}${SECTION}\n## 1.0.0\n`);
+  });
   it('handles a title-only file', () => {
     expect(insertSection('# Changelog\n', SECTION)).toBe(`# Changelog\n\n${SECTION}`);
   });

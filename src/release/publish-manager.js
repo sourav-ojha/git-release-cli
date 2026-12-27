@@ -1,4 +1,4 @@
-import { resolveRefSha, trackingRef } from '../git/branches.js';
+import { remoteBranchSha, resolveRefSha, trackingRef } from '../git/branches.js';
 import { GitClient } from '../git/client.js';
 import { isAncestor } from '../git/commits.js';
 import { assertRemoteExists, fetchRemote, isShallowRepository, resolveRepositoryRoot } from '../git/repository.js';
@@ -93,18 +93,22 @@ export async function runPublish({
       ? `Check that "${productionBranch}" on ${remote} contains the merge.`
       : `Run "git fetch ${remote}" (or enable git.fetchBeforeRelease) and retry.`;
     const prodRef = trackingRef(remote, productionBranch);
-    if (!(await resolveRefSha(git, prodRef))) {
+    const prodSha = await resolveRefSha(git, prodRef);
+    if (!prodSha) {
       throw new SafetyError(`Branch "${productionBranch}" was not found on remote "${remote}".`, { hint: fetchHint });
     }
-    const local = Boolean(await resolveRefSha(git, sha));
+    const available = Boolean(await resolveRefSha(git, sha));
+    // whether the checks against production's history can be made here
+    const local = available && (await isAncestor(git, sha, prodRef));
     if (!local) {
-      if (!dryRun) {
-        throw new SafetyError(`Merge commit ${sha.slice(0, 12)} of pull request #${pullRequest.number} is not available locally.`, { hint: fetchHint });
+      const mayBeStale = dryRun && (!available || (await remoteBranchSha(git, remote, productionBranch)) !== prodSha);
+      if (!mayBeStale) {
+        throw new SafetyError(available
+          ? `Merge commit ${sha.slice(0, 12)} is not in the history of "${productionBranch}".`
+          : `Merge commit ${sha.slice(0, 12)} of pull request #${pullRequest.number} is not available locally.`, { hint: fetchHint });
       }
       const fetchFirst = config.git.fetchBeforeRelease ? 'A real run fetches first, then' : `Run "git fetch ${remote}" first; a real run then`;
-      notes.push(`Merge commit ${sha.slice(0, 12)} is not available locally yet. ${fetchFirst} checks that it is on "${productionBranch}" and that the version is above the previous one.`);
-    } else if (!(await isAncestor(git, sha, prodRef))) {
-      throw new SafetyError(`Merge commit ${sha.slice(0, 12)} is not in the history of "${productionBranch}".`);
+      notes.push(`Merge commit ${sha.slice(0, 12)} is not in the local copy of "${productionBranch}" yet. ${fetchFirst} checks that it is on "${productionBranch}" and that the version is above the previous one.`);
     }
 
     at('verify tag');

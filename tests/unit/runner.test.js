@@ -25,8 +25,19 @@ describe('command runner', () => {
 
 describe('run: failures that must not leak or hang', () => {
   it('redacts credentials that a program prints in a URL', async () => {
-    const r = await run('node', ['-e', "console.error('fatal: http://TOKEN@host/x and https://u:p@host/y and ssh://git@host/z')"]);
-    expect(r.stderr.trim()).toBe('fatal: http://***@host/x and https://***@host/y and ssh://git@host/z');
+    const r = await run('node', ['-e', "console.error('fatal: http://TOKEN@host/x and https://u:p@host/y and ssh://git@host/z and https://u:p@ss@host/q')"]);
+    expect(r.stderr.trim()).toBe('fatal: http://***@host/x and https://***@host/y and ssh://git@host/z and https://***@host/q');
+  });
+  it('redacts long output without URLs quickly', async () => {
+    const started = Date.now();
+    await run('node', ['-e', "process.stderr.write('a.'.repeat(200000))"]);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+  it.runIf(process.platform !== 'win32')('returns the result when a background helper of a finished program keeps the pipes open', async () => {
+    const started = Date.now();
+    const r = await run('sh', ['-c', 'echo done; sleep 8 & exit 0'], { timeout: 300 });
+    expect(r).toMatchObject({ code: 0, stdout: 'done\n' });
+    expect(Date.now() - started).toBeLessThan(5000);
   });
   it.runIf(process.platform !== 'win32')('a timeout ends the wait even when a grandchild keeps the pipes open', async () => {
     const started = Date.now();
