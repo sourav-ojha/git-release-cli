@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-27
 
 - PR preflight: labels, reviewers and assignees are verified before the release branch is created or pushed.
 - PR descriptions are truncated at a line boundary to stay under GitHub's 65,536-character body limit.
