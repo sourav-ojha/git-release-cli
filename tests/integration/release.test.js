@@ -283,7 +283,7 @@ describe('version suggestion', () => {
     const result = await release({ release: { initialVersion: '1.0.0' }, options: { dryRun: true } });
     expect(result.plan.version).toEqual({ previous: null, next: '1.0.0', bump: 'patch', tag: 'v1.0.0' });
     expect(formatPlan(result.plan)).toContain('Version:     (none) -> v1.0.0 (initial)');
-    expect(result.plan.notes.join('\n')).toMatch(/No vX\.Y\.Z tag is reachable from origin\/main.*git fetch --tags/);
+    expect(result.plan.notes.join('\n')).toMatch(/No vX\.Y\.Z tag is reachable from origin\/main, so v1\.0\.0 is suggested/);
   });
 
   it('picks the highest tag numerically and honours an empty prefix', async () => {

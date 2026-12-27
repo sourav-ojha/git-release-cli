@@ -211,3 +211,41 @@ describe('changelog.file details', () => {
     await expect(release({ options: { dryRun: true }, changelog: { file: 'CHANGELOG.md' } })).rejects.toThrow(/not valid UTF-8/);
   });
 });
+
+describe('reading history whatever the Git configuration', () => {
+  it('ignores log.showSignature', async () => {
+    const sha = fx.commit('feat: x');
+    fx.pushDev();
+    fx.git('config', 'log.showSignature', 'true');
+    const seen = [];
+    const runner = (cmd, args, opts) => { seen.push(args); return run(cmd, args, opts); };
+    const { plan } = await release({ options: { dryRun: true } }, { runner });
+    expect(plan.body).toContain(`(${sha.slice(0, 7)})`);
+    expect(seen.filter((a) => a[0] === 'log').every((a) => a.includes('--no-show-signature'))).toBe(true);
+  });
+  it('counts from a production version tag that only the remote has', async () => {
+    git(fx.remote, 'tag', 'v1.2.3', 'main');
+    fx.commit('fix: x');
+    fx.pushDev();
+    const { plan } = await release({ options: { dryRun: true } });
+    expect(plan.version).toMatchObject({ previous: '1.2.3', tag: 'v1.2.4' });
+  });
+  it('an interrupt during a dry run is not reported as success', async () => {
+    fx.commit('feat: x');
+    fx.pushDev();
+    const script = `
+      import { runRelease } from ${JSON.stringify(path.resolve('src/release/release-manager.js'))};
+      import { interrupt, run } from ${JSON.stringify(path.resolve('src/utils/command-runner.js'))};
+      let last = 0;
+      const runner = (cmd, args, opts) => {
+        if (args[0] === 'ls-remote' && args.some((a) => a.includes('refs/heads/release/'))) { last = 1; interrupt('SIGTERM'); }
+        return run(cmd, args, opts);
+      };
+      const config = JSON.parse(process.argv[1]);
+      runRelease({ config, cwd: process.argv[2], runner }).then(() => console.log('ok'), (e) => console.log(e.exitCode, last));
+    `;
+    const config = JSON.stringify(makeConfig({ options: { dryRun: true } }));
+    const r = await run('node', ['--input-type=module', '-e', script, config, fx.work]);
+    expect(r.stdout.trim()).toBe('143 1');
+  });
+});

@@ -208,7 +208,8 @@ describe('release-cli binary', () => {
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => {
       stderr += d;
-      if (/Pushed release\//.test(stderr)) setTimeout(() => child.kill('SIGTERM'), 1500);
+      // twice: npx passes on a signal that the terminal has already sent to this process
+      if (/Pushed release\//.test(stderr)) setTimeout(() => { child.kill('SIGTERM'); setTimeout(() => child.kill('SIGTERM'), 5); }, 1500);
     });
     const code = await new Promise((resolve) => { child.on('close', resolve); });
     expect(code).toBe(143);

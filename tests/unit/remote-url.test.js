@@ -12,6 +12,7 @@ describe('webUrlFromRemote', () => {
     ['https://user:token@github.com/acme/widgets.git/', 'https://github.com/acme/widgets'],
     ['https://ghe.example.com:8443/acme/widgets', 'https://ghe.example.com/acme/widgets'],
     ['http://github.com/acme/widgets', 'https://github.com/acme/widgets'],
+    ['ssh://git@ssh.github.com:443/o/r.git', 'https://github.com/o/r'],
     ['ssh://user:pw@host.com/o/r', 'https://host.com/o/r'],
     ['git@github.com:o/r.js.git/', 'https://github.com/o/r.js'],
   ])('%s -> %s', (url, web) => expect(webUrlFromRemote(url)).toBe(web));

@@ -25,6 +25,12 @@ function stop(child) {
   setTimeout(() => child.kill('SIGKILL'), 5000).unref();
 }
 
+/** How long to wait for output after a program was stopped: a helper it started may hold the pipes. */
+const PIPE_GRACE_MS = 500;
+
+/** Git and gh can print a remote URL with its credentials ("git@", a plain SSH user, is kept). */
+const redact = (text) => text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?!git@)[^\s/@]+@/gi, '$1***@');
+
 /**
  * Run a program without a shell. Arguments are always passed as an array.
  * Resolves with { stdout, stderr, code } for ANY exit code; callers decide
@@ -79,6 +85,13 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
         finish(reject, new CommandError(`Failed to run ${command}: ${cause.message}`, { command, args, cause }));
       }
     });
+    child.on('exit', () => {
+      if (!timedOut && !interruptSignal.aborted) return;
+      setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, PIPE_GRACE_MS);
+    });
     child.on('close', (code, signal) => {
       if (interruptSignal.aborted && code !== 0) {
         finish(reject, interruptSignal.reason);
@@ -96,7 +109,7 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
       }
       finish(resolve, {
         stdout: Buffer.concat(out).toString('utf8'),
-        stderr: Buffer.concat(err).toString('utf8'),
+        stderr: redact(Buffer.concat(err).toString('utf8')),
         code: code ?? (signal ? 128 : 1),
       });
     });

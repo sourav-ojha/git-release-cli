@@ -13,11 +13,17 @@ const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url
 const program = new Command();
 program.name('release-cli').description(pkg.description).version(pkg.version).exitOverride();
 
+/** npx passes on a Ctrl-C that the terminal has already sent to every process. */
+const REPEATED_SIGNAL_MS = 1000;
+let interruptedAt;
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    // Second signal: the user does not want to wait for the report.
-    if (interruptSignal.aborted) process.exit(interruptSignal.reason.exitCode);
-    interrupt(signal);
+    if (!interruptSignal.aborted) {
+      interruptedAt = Date.now();
+      interrupt(signal);
+    } else if (Date.now() - interruptedAt > REPEATED_SIGNAL_MS) {
+      process.exit(interruptSignal.reason.exitCode); // asked again: do not wait for the report
+    }
   });
 }
 

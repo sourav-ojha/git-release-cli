@@ -46,6 +46,13 @@ describe('insertSection', () => {
     expect(out.startsWith('\uFEFF# Changelog\r\n\r\n## v1.3.0')).toBe(true);
     expect(out.replace(/\r\n/g, '')).not.toMatch(/\n/);
   });
+  it('does not take a version heading for the title', () => {
+    const existing = '# [1.1.0](https://x) (2026-01-01)\n\n### Features\n\n- old\n';
+    expect(insertSection(existing, SECTION)).toBe(`${SECTION}\n${existing}`);
+  });
+  it.each(['<!-- markdownlint-disable -->\n', '\n', '---\ntitle: x\n---\n\n'])('finds a title that is not on the first line (%j)', (lead) => {
+    expect(insertSection(`${lead}# Changelog\n\n## 1.0.0\n`, SECTION)).toBe(`${lead}# Changelog\n\n${SECTION}\n## 1.0.0\n`);
+  });
   it('handles a title-only file', () => {
     expect(insertSection('# Changelog\n', SECTION)).toBe(`# Changelog\n\n${SECTION}`);
   });

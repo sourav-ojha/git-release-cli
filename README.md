@@ -30,6 +30,7 @@ The tool never reads or stores GitHub tokens; authentication is entirely delegat
 ```bash
 release-cli init                                          # writes release.config.json (dry-run enabled)
 git add release.config.json && git commit -m "chore: add release config"   # a release needs a clean working tree
+gh label create release                                   # the starter config puts this label on the PR
 release-cli release --config ./release.config.json --dry-run   # preview
 release-cli release --config ./release.config.json --no-dry-run # real release (asks for confirmation)
 # ...review and merge the release PR, then:
@@ -37,7 +38,7 @@ release-cli publish --config ./release.config.json --no-dry-run # tag v1.3.0 + G
 # finally, merge the production branch back into the base branch: the next release requires it
 ```
 
-The merge back is needed when release PRs are merged with a merge commit (`productionMergeStyle: merge`) and whenever `changelog.file` is set. With `squash` and no `changelog.file` it is optional.
+The merge back is needed when release PRs are merged with a merge commit (`productionMergeStyle: merge`) and whenever `changelog.file` is set. With `squash` and no `changelog.file` it is optional but still recommended: GitHub otherwise lists the commits of earlier releases again in every squash message.
 
 `release.config.json` ships with `"dryRun": true`. A real release needs `"dryRun": false` in the config or `--no-dry-run` on the command line.
 
@@ -67,23 +68,25 @@ release-cli release --config ./release.config.json \
 
 **Configuration lookup:** without `--config`, `release`, `publish` and `config` use `release.config.json` at the root of the repository (`-C` or the current directory) and print which file they used. No other directory or file name is searched; outside a repository `--config` is required.
 
-**`--json`** (`release`, `publish`): all human output goes to stderr and stdout gets exactly one JSON line. `release`: `{ ok, dryRun, branch, cutoff, head, commitCount, version, title, pushed, pullRequest, notesFile, warnings }` (`head` is the branch tip: the cutoff, or the `changelog.file` commit on top of it). `publish`: `{ ok, dryRun, version, tag, sha, pullRequestNumber, pullRequestUrl, releaseUrl, warnings }`. `version` is `{ previous, next, bump, tag }` in `release` and `{ previous, next }` in `publish`; versions have no tag prefix and `previous` is `null` for a first release. `warnings` holds the plan's notes, such as a PR preflight that would fail in a real run. On failure, usage errors included: `{ ok: false, error, step, hint, partialState }`, with the usual exit code.
+**`--json`** (`release`, `publish`): all human output goes to stderr and stdout gets exactly one JSON line. `release`: `{ ok, dryRun, branch, cutoff, head, commitCount, version, title, pushed, pullRequest, notesFile, warnings }` (`head` is the branch tip: the cutoff, or the `changelog.file` commit on top of it). `publish`: `{ ok, dryRun, version, tag, sha, pullRequestNumber, pullRequestUrl, releaseUrl, warnings }`. `version` is `{ previous, next, bump, tag }` in `release` and `{ previous, next }` in `publish`; versions have no tag prefix and `previous` is `null` for a first release (or when a dry-run of `publish` has not fetched the merge commit yet, which `warnings` says). `warnings` holds the plan's notes, such as a PR preflight that would fail in a real run. On failure, usage errors included: `{ ok: false, error, step, hint, partialState }`, with the usual exit code.
 
 `publish` options: `--config <path>`, `--pr <number>` (default: the most recently merged `<branchPrefix>/*` PR into the production branch), `--dry-run`, `--no-dry-run`, `-y/--yes`, `-C/--cwd <path>`, `--json`, `--verbose`. Only pull requests from a `<branchPrefix>/*` branch in the same repository qualify (fork PRs are refused, since their author can edit the description after the merge); the plan shows the PR author. It reads the version from the hidden marker that `release` writes into the PR description, checks that the PR's merge commit is on the production branch, that the version is above the previous release in its history, that the commit is not already released under another version, and that the tag is not in use at another commit, then runs `git tag --annotate`, pushes only that tag (never forced), and runs `gh release create <tag> --verify-tag` with the PR description (minus the marker) as notes. It needs a Git committer identity for the annotated tag. If a later step fails, the error lists the tag left behind; run `publish` again to finish (a tag that already points at the merge commit is reused), or use the printed commands to delete it.
 
-To release under a different version than the suggested one, edit the version in the marker line of the PR description before publishing. Anyone with write access to the repository can do that, and `publish` cannot tell who did, so check the version in the plan. In CI, put an approval on the job that runs `publish --yes` if that matters to you.
+To release under a different version than the suggested one, edit the version in the marker line of the PR description before publishing; the visible `Version:` line follows it in the GitHub release. With `changelog.file`, also change the heading in that file on the release branch before merging. Anyone with write access to the repository can do that, and `publish` cannot tell who did, so check the version in the plan. In CI, put an approval on the job that runs `publish --yes` if that matters to you.
 
 ### In CI (GitHub Actions)
 
 ```yaml
 - uses: actions/checkout@v4
-  with: { fetch-depth: 0 }          # full history: ancestry checks fail closed on shallow clones
+  with:
+    fetch-depth: 0                          # full history: release and publish refuse shallow clones
+    token: ${{ secrets.RELEASE_TOKEN }}     # used by git push
 - run: npx @souravojha/git-release-cli release --no-dry-run --yes --json --notes-file "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/release.json"
   env:
-    GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}  # used by gh
 ```
 
-The default `GITHUB_TOKEN` works too, if the job has `contents: write` and `pull-requests: write` and the repository allows Actions to create pull requests; PRs it opens do not trigger other workflows.
+The default `GITHUB_TOKEN` works for both too, if the job has `contents: write` and `pull-requests: write` and the repository allows Actions to create pull requests; PRs it opens do not trigger other workflows.
 
 Write output files outside the checkout (here `$RUNNER_TEMP`): an untracked file in the repository fails the clean-working-tree check.
 
@@ -127,7 +130,7 @@ Unknown properties are rejected, so typos fail loudly. Do not put credentials in
 | `release.productionBranch` | **required** | PR target. Must differ from `baseBranch`. |
 | `release.branchPrefix` | `release` | Release branch is `<prefix>/<timestamp>`. |
 | `release.branchTimestampFormat` | `YYYYMMDD-HHmmss` | Tokens `YYYY MM DD HH mm ss` (in `release.timezone`); separators `- _ .`; must include `YYYY`, `MM`, `DD`. |
-| `release.productionMergeStyle` | `merge` | `merge`: production must be an ancestor of the cutoff. `squash`: for repos whose release PRs are squash-merged into production (production is never an ancestor of base). Ancestry is replaced by a content check (abort if the release would revert a production-only change) and commits already listed in production squash-commit messages are left out of the notes. A commit counts as listed only if a production commit made at or after it names its subject, and each listed line covers one commit, so a later commit that reuses a released subject (e.g. `fix: typo`) still appears. When commit times were rewritten after a release (base branch rebased, clock skew), a released commit can show up again in the notes; changes are never hidden. |
+| `release.productionMergeStyle` | `merge` | `merge`: production must be an ancestor of the cutoff. `squash`: for repos whose release PRs are squash-merged into production (production is never an ancestor of base). Ancestry is replaced by a content check (abort if the release would revert a production-only change) and commits already listed in production squash-commit messages are left out of the notes. A commit counts as listed only if a production commit made at or after it names its subject, and each listed line covers one commit, so a later commit that reuses a released subject (e.g. `fix: typo`) still appears. One exception: without merging production back, a squash message also repeats older commits, so a commit that reuses a released subject and lands while the release PR is open can be taken for released. When commit times were rewritten after a release (base branch rebased, clock skew), a released commit can show up again in the notes. |
 | `release.timezone` | `local` | `local` or `utc`. Time zone for the branch timestamp and the `{date}` title placeholder. Use `utc` when releases run from CI and laptops, so names do not depend on the machine's zone. |
 | `release.tagPrefix` | `v` | Prefix of version tags (`v1.2.3`). May be empty. |
 | `release.initialVersion` | `0.1.0` | Version suggested when production has no version tag yet. |
@@ -164,9 +167,9 @@ Breaking Changes · Features (`feat`) · Bug Fixes (`fix`) · Performance Improv
 
 ## Versioning
 
-Each release suggests the next version. The current version is the highest `<tagPrefix>X.Y.Z` tag reachable from the production branch; pre-release and other tags are ignored. Any breaking change bumps the major part, any `feat` (or type aliased to it) the minor part, anything else the patch part. With no tag yet, `release.initialVersion` is used and the plan notes it (run `git fetch --tags` if the remote has tags your clone lacks). A breaking change on `0.x` goes to `1.0.0`, as in semantic-release. The plan prints `Version: v1.2.3 -> v1.3.0 (minor)`, the title can use `{version}`, and the PR body starts with a hidden `<!-- release-cli:version=1.3.0 -->` line that `publish` reads. The visible `Version:` line in the PR body appears once production has a version tag (or when the title uses `{version}` or `changelog.file` is set), so projects without version tags see none.
+Each release suggests the next version. The current version is the highest `<tagPrefix>X.Y.Z` tag reachable from the production branch; pre-release and other tags are ignored. Any breaking change bumps the major part, any `feat` (or type aliased to it) the minor part, anything else the patch part. With no tag yet, `release.initialVersion` is used and the plan notes it (tags that only the remote has are taken into account). A breaking change on `0.x` goes to `1.0.0`, as in semantic-release. The plan prints `Version: v1.2.3 -> v1.3.0 (minor)`, the title can use `{version}`, and the PR body starts with a hidden `<!-- release-cli:version=1.3.0 -->` line that `publish` reads. The visible `Version:` line in the PR body appears once production has a version tag (or when the title uses `{version}` or `changelog.file` is set), so projects without version tags see none.
 
-Publish each release before cutting the next one: a merged but unpublished release has no tag, so the next suggestion does not count from it. The plan notes this, and also a suggested tag that already exists off production.
+Publish each release before cutting the next one: a merged but unpublished release has no tag, so the next suggestion does not count from it. The plan notes this once the project has a version tag, and also a suggested tag that already exists off production.
 
 ## Release workflow
 

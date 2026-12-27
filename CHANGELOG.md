@@ -8,6 +8,8 @@
 - An open pull request from a fork is no longer mistaken for the release PR when it uses the same branch name.
 - A push whose reply is lost is reported by what the remote has, and a PR that `gh` created before failing is listed. Ctrl-C and `SIGTERM` print the same report.
 - Release and publish refuse to run when `gh` works on another repository than the configured remote.
+- All `gh` calls go to the host of the resolved repository, so GitHub Enterprise works without `GH_HOST`.
+- A timeout or interrupt no longer waits for helper processes that `git` leaves behind, and credentials in remote URLs are redacted from `git` and `gh` error output.
 - Control characters in commit messages no longer reach the terminal or the notes.
 - Squash mode no longer hides a new commit whose subject repeats one from an earlier release; matching now considers commit times and counts each listed line once. Released commits also stay out of the notes after production is merged back into the base branch.
 - New `release.timezone` (`local` | `utc`, default `local`) for the branch timestamp and `{date}` in the PR title.

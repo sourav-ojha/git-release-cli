@@ -1,8 +1,6 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { GitHubError, ReleaseError } from '../utils/errors.js';
 import { formatLongDate } from '../utils/date.js';
+import { withTempFile } from '../utils/temp-file.js';
 
 /** Replace {date}, {branch}, {commit}, {version}. Unknown placeholders are rejected by the config schema. */
 export function renderTitle(template, { date, branch, commit, version = '', utc = false }) {
@@ -34,13 +32,7 @@ export async function findPullRequests(gh, { repo, base, head }) {
   const args = ['pr', 'list'];
   if (repo) args.push('--repo', repo);
   args.push('--head', head, '--base', base, '--state', 'all', '--json', 'number,url,state,headRefName,baseRefName,isCrossRepository', '--limit', '20');
-  const out = await gh.exec(args);
-  let list;
-  try {
-    list = JSON.parse(out || '[]');
-  } catch (cause) {
-    throw new GitHubError('Could not parse "gh pr list" output.', { cause });
-  }
+  const list = parseJson(await gh.exec(args), 'gh pr list') ?? [];
   return list.filter((pr) => pr.headRefName === head && pr.baseRefName === base && pr.isCrossRepository === false);
 }
 
@@ -65,11 +57,8 @@ export async function ensurePullRequest(gh, params, { logger } = {}) {
   }
   if (existing.length) logger?.warn(`A closed pull request exists for ${head} -> ${base} (${existing[0].url}); creating a new one.`);
 
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'release-cli-'));
-  const bodyFile = path.join(dir, 'release-notes.md');
   try {
-    await writeFile(bodyFile, body, { mode: 0o600, flag: 'wx' });
-    const result = await gh.tryExec(buildCreateArgs({ ...params, bodyFile }));
+    const result = await withTempFile('release-notes.md', body, (bodyFile) => gh.tryExec(buildCreateArgs({ ...params, bodyFile })));
     const out = result.stdout.trim();
     const url = out.split('\n').map((l) => l.trim()).filter((l) => /^https?:\/\//.test(l)).pop();
     if (result.code === 0 && url) return { url, created: true };
@@ -81,8 +70,6 @@ export async function ensurePullRequest(gh, params, { logger } = {}) {
     const error = cause instanceof ReleaseError ? cause : new GitHubError(cause.message, { cause });
     error.partialState.push(...(await describeLeftover(gh, params, error.pullRequestUrl)));
     throw error;
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
 }
 

@@ -13,7 +13,7 @@ const cleanText = (text) => text.replace(/\r\n/g, '\n').replace(/(?![\n\t])\p{Cc
  * separated by NUL, the only byte a commit cannot contain.
  */
 async function logRecords(git, fields, args) {
-  const out = await git.exec(['log', '-z', `--format=${fields.join('%x00')}`, ...args]);
+  const out = await git.exec(['log', '-z', '--no-show-signature', '--encoding=UTF-8', `--format=${fields.join('%x00')}`, ...args]);
   const values = out.split('\0');
   const records = [];
   for (let i = 0; i + fields.length <= values.length; i += fields.length) records.push(values.slice(i, i + fields.length));

@@ -10,11 +10,12 @@ export class GitHubClient {
     this.runner = runner;
     this.logger = logger;
     this.timeout = timeout;
+    this.host = null;
   }
 
   async tryExec(args, { input } = {}) {
     this.logger?.debug(`gh ${args.map((a) => (a.length > 80 ? `${a.slice(0, 77)}...` : a)).join(' ')}`);
-    return this.runner('gh', args, { cwd: this.cwd, env: GH_ENV, timeout: this.timeout, input });
+    return this.runner('gh', args, { cwd: this.cwd, env: this.host ? { ...GH_ENV, GH_HOST: this.host } : GH_ENV, timeout: this.timeout, input });
   }
 
   async exec(args, opts) {
@@ -90,15 +91,24 @@ export class GitHubClient {
     throw new GitHubError(`Could not check for a GitHub release of ${tag}: ${detail || `exit ${r.code}`}`);
   }
 
-  /** Resolve the GitHub repository (OWNER/NAME) for the current checkout. */
+  /**
+   * Resolve the GitHub repository (OWNER/NAME) for the current checkout. Later calls name it
+   * without its host, so they are pinned to that host (it may be a GitHub Enterprise server).
+   */
   async resolveRepository() {
-    const r = await this.tryExec(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
-    const name = r.stdout.trim();
-    if (r.code !== 0 || !name) {
-      throw new GitHubError(`GitHub CLI could not resolve this repository: ${r.stderr.trim() || 'no output'}`, {
+    const r = await this.tryExec(['repo', 'view', '--json', 'nameWithOwner,url']);
+    let view = null;
+    try {
+      if (r.code === 0) view = JSON.parse(r.stdout);
+    } catch {
+      // reported below
+    }
+    if (!view?.nameWithOwner) {
+      throw new GitHubError(`GitHub CLI could not resolve this repository: ${r.stderr.trim() || 'unexpected output'}`, {
         hint: 'Ensure the remote points at GitHub and, with several remotes, run "gh repo set-default".',
       });
     }
-    return name;
+    if (URL.canParse(view.url)) this.host = new URL(view.url).host;
+    return view.nameWithOwner;
   }
 }

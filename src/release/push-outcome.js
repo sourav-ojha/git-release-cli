@@ -1,19 +1,19 @@
 /**
  * Push, and when that fails find out what the remote has: it can accept a push whose reply is
- * lost (timeout, dropped connection). `report` receives true, false, or null for "unknown"
- * before the push error is rethrown.
- * @param {() => Promise<void>} push
- * @param {() => Promise<boolean>} remoteHasIt
- * @param {(outcome: boolean|null) => void} report
+ * lost (timeout, dropped connection).
+ * @param {object} p
+ * @param {() => Promise<void>} p.push
+ * @param {() => Promise<boolean>} p.remoteHasIt
+ * @param {(pushed: boolean|null) => void} p.record receives the outcome, null for "unknown"
  */
-export async function pushOutcome(push, remoteHasIt, report) {
+export async function pushAndRecord({ push, remoteHasIt, record }) {
   try {
     await push();
-    return true;
   } catch (error) {
-    report(await remoteHasIt().catch(() => null));
+    record(await remoteHasIt().catch(() => null));
     throw error;
   }
+  record(true);
 }
 
 /** Partial-state line for a push outcome. */

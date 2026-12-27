@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bumpFor, formatVersionMarker, nextVersion, parseSemver, parseVersionMarker, stripVersionMarker } from '../../src/release/version.js';
+import { bumpFor, formatVersionMarker, nextVersion, parseSemver, parseVersionMarker, releaseNotesFromBody } from '../../src/release/version.js';
 import { renderTitle } from '../../src/github/pull-request.js';
 import { validateConfig } from '../../src/config/loader.js';
 
@@ -49,7 +49,11 @@ describe('version marker', () => {
     expect(parseVersionMarker(formatVersionMarker(v))).toBeNull();
   });
   it('is removed from the notes with its line break', () => {
-    expect(stripVersionMarker('<!-- release-cli:version=2.0.0 -->\r\nNotes\r\n')).toBe('Notes');
+    expect(releaseNotesFromBody('<!-- release-cli:version=2.0.0 -->\r\nNotes\r\n', 'v2.0.0')).toBe('Notes');
+  });
+  it('the notes state the published version even when only the marker was edited', () => {
+    const body = '<!-- release-cli:version=2.0.0 -->\nRelease branch.\nVersion: `v1.1.0`\n\n- x';
+    expect(releaseNotesFromBody(body, 'v2.0.0')).toBe('Release branch.\nVersion: `v2.0.0`\n\n- x');
   });
 });
 

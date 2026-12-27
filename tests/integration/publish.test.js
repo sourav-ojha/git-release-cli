@@ -18,7 +18,7 @@ let logFile;
 let mergeSha;
 const originalPath = process.env.PATH;
 const fakeDir = path.resolve('tests/fixtures/fake-gh');
-const ENV_KEYS = ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_PR_VIEW', 'GH_FAKE_RELEASE', 'GH_FAKE_RELEASE_VIEW', 'GH_FAKE_CANONICAL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+const ENV_KEYS = ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_PR_VIEW', 'GH_FAKE_RELEASE', 'GH_FAKE_RELEASE_VIEW', 'GH_FAKE_CANONICAL', 'GH_FAKE_HOST', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
 
 const prJson = (over = {}) => ({
   number: 5, url: 'https://github.com/acme/widgets/pull/5', state: 'MERGED', headRefName: HEAD, baseRefName: 'main',
@@ -271,5 +271,37 @@ describe('tag helpers never overwrite', () => {
     git(fx.remote, 'tag', 'v1.0.0', 'main');
     await expect(pushTag(client, 'origin', 'v1.0.0')).rejects.toThrow(/rejected/);
     expect(remoteTag('v1.0.0')).toBe(mergeSha);
+  });
+});
+
+describe('publish: incomplete clones', () => {
+  const release2 = () => {
+    git(fx.remote, 'tag', 'v2.0.0', 'main^'); // the marker says 1.3.0
+  };
+  it('refuses a shallow repository, whose earlier releases cannot be seen', async () => {
+    release2();
+    const shallow = path.join(fx.root, 'shallow');
+    git(fx.root, 'clone', '-q', '--depth', '1', `file://${fx.remote}`, shallow);
+    await expect(publish({}, { cwd: shallow })).rejects.toThrow(/shallow/i);
+    const dry = await publish({ options: { dryRun: true } }, { cwd: shallow });
+    expect(dry.notes.join('\n')).toMatch(/shallow/i);
+    expect(remoteTag('v1.3.0')).toBeNull();
+  });
+  it('compares with version tags that only the remote has', async () => {
+    release2();
+    fx.git('config', 'remote.origin.tagOpt', '--no-tags');
+    await expect(publish()).rejects.toThrow(/v1\.3\.0 is not above v2\.0\.0/);
+  });
+  it('checks the push URL of the remote too', async () => {
+    fx.git('config', `url.${fx.remote}.insteadOf`, 'https://github.com/acme/widgets');
+    fx.git('remote', 'set-url', 'origin', 'https://github.com/acme/widgets');
+    fx.git('remote', 'set-url', '--push', 'origin', 'https://github.com/me/widgets');
+    await expect(publish()).rejects.toThrow(/"origin" is me\/widgets, but gh uses acme\/widgets/);
+  });
+  it('keeps talking to the GitHub host of the repository', async () => {
+    process.env.GH_FAKE_HOST = 'ghe.example.com';
+    await publish();
+    const hosts = calls().filter((c) => ['pr', 'release'].includes(c.args[0])).map((c) => c.host);
+    expect(new Set(hosts)).toEqual(new Set(['ghe.example.com']));
   });
 });

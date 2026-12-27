@@ -24,7 +24,8 @@ export const slugFromRemote = (url) => parseRemote(url)?.slug ?? null;
 function parseRemote(url) {
   for (const re of PATTERNS) {
     const m = re.exec(url ?? '');
-    if (m && m[3]) return { host: m[1], slug: `${m[2]}/${m[3]}` };
+    // ssh.github.com is GitHub's SSH endpoint on port 443; the web site is github.com
+    if (m && m[3]) return { host: m[1].replace(/^ssh\.github\.com$/i, 'github.com'), slug: `${m[2]}/${m[3]}` };
   }
   return null;
 }
@@ -35,8 +36,19 @@ function parseRemote(url) {
  */
 export const repoWebUrl = (git, remote) => fromRemoteUrl(git, remote, webUrlFromRemote);
 
-/** `owner/repo` of a remote, found the same way; null for local paths. */
-export const repoSlug = (git, remote) => fromRemoteUrl(git, remote, slugFromRemote);
+/**
+ * The hosted repositories a remote fetches from and pushes to (they differ with a `pushurl`), as
+ * `{ slug: 'owner/repo', url }`; `url` is null for SSH host aliases. Local paths are left out.
+ */
+export async function remoteRepositories(git, remote) {
+  const describe = (url) => {
+    const slug = slugFromRemote(url);
+    return slug && { slug, url: webUrlFromRemote(url) };
+  };
+  const push = await git.tryExec(['remote', 'get-url', '--push', remote]);
+  const found = [await fromRemoteUrl(git, remote, describe), push.code === 0 ? describe(push.stdout.trim()) : null];
+  return found.filter(Boolean);
+}
 
 async function fromRemoteUrl(git, remote, convert) {
   const raw = await git.tryExec(['config', '--get', `remote.${remote}.url`]);

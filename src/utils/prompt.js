@@ -1,6 +1,6 @@
 import readline from 'node:readline/promises';
 import { interruptSignal } from './command-runner.js';
-import { ReleaseError } from './errors.js';
+import { InterruptedError, ReleaseError } from './errors.js';
 
 /** Ask a yes/no question. Refuses to guess when no TTY is attached. */
 export async function confirm(question, {
@@ -15,7 +15,9 @@ export async function confirm(question, {
     const answer = (await rl.question(`${question} [y/N] `, { signal: interruptSignal })).trim().toLowerCase();
     return answer === 'y' || answer === 'yes';
   } catch (error) {
-    throw interruptSignal.aborted ? interruptSignal.reason : error;
+    if (interruptSignal.aborted) throw interruptSignal.reason;
+    // readline takes Ctrl-C from the terminal itself, so no SIGINT reaches the process
+    throw error.name === 'AbortError' && error.message.includes('Ctrl+C') ? new InterruptedError('SIGINT', 2) : error;
   } finally {
     rl.close();
   }

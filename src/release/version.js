@@ -1,3 +1,5 @@
+import { resolveRefSha } from '../git/branches.js';
+import { isAncestor } from '../git/commits.js';
 import { categoryKeyForType } from '../constants/categories.js';
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -17,18 +19,31 @@ export const compareSemver = (a, b) => a.major - b.major || a.minor - b.minor ||
 
 /**
  * Highest `<tagPrefix>X.Y.Z` tag reachable from `ref`. Other tags (pre-releases, other names) are ignored.
- * `ignore` names one tag to leave out.
+ * `remoteTags` (name -> commit) adds tags that this clone has not fetched; `ignore` names one tag to
+ * leave out.
  * @returns {Promise<{tag: string, version: string} | null>}
  */
-export async function latestVersionTag(git, ref, tagPrefix, { ignore } = {}) {
+export async function latestVersionTag(git, ref, tagPrefix, { remoteTags = new Map(), ignore } = {}) {
   const out = await git.exec(['tag', '--no-column', '--merged', ref, '--list', `${tagPrefix}*`]);
-  let best = null;
-  for (const tag of out.split('\n').map((t) => t.trim()).filter(Boolean)) {
-    if (!tag.startsWith(tagPrefix) || tag === ignore) continue;
-    const parsed = parseSemver(tag.slice(tagPrefix.length));
-    if (parsed && (!best || compareSemver(parsed, best.parsed) > 0)) best = { tag, parsed };
+  const [local] = versionTags(out.split('\n').map((t) => t.trim()), tagPrefix, ignore);
+  for (const candidate of versionTags([...remoteTags.keys()], tagPrefix, ignore)) {
+    if (local && compareSemver(candidate.parsed, local.parsed) <= 0) break;
+    const commit = remoteTags.get(candidate.tag);
+    // a commit this clone does not have is not in the history of `ref`, which it does have
+    if ((await resolveRefSha(git, commit)) && (await isAncestor(git, commit, ref))) return toTag(candidate);
   }
-  return best ? { tag: best.tag, version: best.tag.slice(tagPrefix.length) } : null;
+  return local ? toTag(local) : null;
+}
+
+const toTag = ({ tag, version }) => ({ tag, version });
+
+/** The `<tagPrefix>X.Y.Z` names among `names`, highest version first. */
+function versionTags(names, tagPrefix, ignore) {
+  return names
+    .filter((tag) => tag.startsWith(tagPrefix) && tag !== ignore)
+    .map((tag) => ({ tag, version: tag.slice(tagPrefix.length), parsed: parseSemver(tag.slice(tagPrefix.length)) }))
+    .filter((t) => t.parsed)
+    .sort((a, b) => compareSemver(b.parsed, a.parsed));
 }
 
 /**
@@ -60,5 +75,11 @@ export function parseVersionMarker(body) {
   return m && parseSemver(m[1]) ? m[1] : null;
 }
 
-/** The PR body without the marker line: the text of the GitHub release. */
-export const stripVersionMarker = (body) => body.replace(new RegExp(`${VERSION_MARKER.source}\\n?`, 'm'), '').trim();
+/**
+ * Text of the GitHub release: the PR body without the marker line. Its visible version line follows
+ * `tag`, because a maintainer who picks another version may edit only the marker.
+ */
+export const releaseNotesFromBody = (body, tag) => body
+  .replace(new RegExp(`${VERSION_MARKER.source}\\n?`, 'm'), '')
+  .replace(/^Version: `[^`]*`/m, () => `Version: \`${tag}\``)
+  .trim();

@@ -15,8 +15,9 @@ export function formatSection({ tag, date, utc = false, markdown }) {
 
 /**
  * Add the new section above the older ones: before the first heading below the title and
- * introduction, but after an "Unreleased" section, which stays on top. A file with neither a
- * title nor sections gets it first; a missing file is created with a `# Changelog` title.
+ * introduction, but after an "Unreleased" section, which stays on top. The title is a leading
+ * level-1 heading that does not name a version. A file without headings gets the section first;
+ * a missing file is created with a `# Changelog` title.
  * The file's line endings are kept.
  */
 export function insertSection(existing, section) {
@@ -25,8 +26,8 @@ export function insertSection(existing, section) {
   const eol = existing.includes('\r\n') ? '\r\n' : '\n';
   const lines = existing.split(/\r?\n/);
   const headings = headingLines(lines);
-  if (headings[0] === 0 && /^\uFEFF?# /.test(lines[0])) headings.shift();
-  else if (headings.length === 0) headings.push(0);
+  if (headings.length === 0) headings.push(0);
+  else if (/^\uFEFF?# (?!\[?v?\d+\.\d)/i.test(lines[headings[0]])) headings.shift();
   if (/^## \[?unreleased\b/i.test(lines[headings[0]] ?? '')) {
     headings.shift();
     while (headings.length && !lines[headings[0]].startsWith('## ')) headings.shift();

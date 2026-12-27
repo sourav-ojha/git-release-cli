@@ -1,7 +1,7 @@
 import { resolveRefSha, trackingRef } from '../git/branches.js';
 import { GitClient } from '../git/client.js';
 import { isAncestor } from '../git/commits.js';
-import { assertRemoteExists, fetchRemote, resolveRepositoryRoot } from '../git/repository.js';
+import { assertRemoteExists, fetchRemote, isShallowRepository, resolveRepositoryRoot } from '../git/repository.js';
 import {
   assertValidTagName, createAnnotatedTag, localTagCommit, pushTag, remoteTagCommits,
 } from '../git/tags.js';
@@ -10,9 +10,10 @@ import { assertRemoteIsRepository } from '../github/preflight.js';
 import { findMergedReleasePullRequest } from '../github/pull-request.js';
 import { createGitHubRelease } from '../github/release.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
+import { interruptSignal } from '../utils/command-runner.js';
 import { createNullLogger } from '../utils/logger.js';
-import { describePush, pushOutcome } from './push-outcome.js';
-import { compareSemver, latestVersionTag, parseSemver, parseVersionMarker, stripVersionMarker } from './version.js';
+import { describePush, pushAndRecord } from './push-outcome.js';
+import { compareSemver, latestVersionTag, parseSemver, parseVersionMarker, releaseNotesFromBody } from './version.js';
 
 /**
  * After the release PR is merged: tag its merge commit with the version recorded in the PR body,
@@ -38,6 +39,7 @@ export async function runPublish({
   const state = { tagged: false, pushed: false, tag: null };
   let step = 'initialize';
   const at = (name) => {
+    interruptSignal.throwIfAborted();
     step = name;
     logger.debug(`step: ${name}`);
   };
@@ -49,6 +51,11 @@ export async function runPublish({
     git = new GitClient({ cwd: repoRoot, runner, logger });
     await assertRemoteExists(git, remote);
     const notes = [];
+    if (await isShallowRepository(git)) {
+      const message = 'Repository is shallow, so earlier releases in its history cannot be checked.';
+      if (!dryRun) throw new SafetyError(message, { hint: 'Run "git fetch --unshallow", or check out with full history in CI (fetch-depth: 0).' });
+      notes.push(`${message} A real run refuses this.`);
+    }
 
     at('verify GitHub CLI');
     const gh = github ?? new GitHubClient({ cwd: repoRoot, runner, logger });
@@ -116,7 +123,7 @@ export async function runPublish({
         hint: 'Restore the version marker in the description. To release the same commit under a second version, tag it manually.',
       });
     }
-    const previous = local ? await latestVersionTag(git, sha, tagPrefix, { ignore: tag }) : null;
+    const previous = local ? await latestVersionTag(git, sha, tagPrefix, { remoteTags, ignore: tag }) : null;
     if (previous && compareSemver(parseSemver(version), parseSemver(previous.version)) <= 0) {
       throw new SafetyError(`${tag} is not above ${previous.tag}, the previous release in the history of this pull request.`, {
         hint: 'Correct the version marker in the pull request description, then publish again.',
@@ -133,7 +140,7 @@ export async function runPublish({
 
     at('display plan');
     const versions = { previous: previous?.version ?? null, next: version };
-    logger.plain(formatPublishPlan({ dryRun, repo, pullRequest, tag, sha, remote, notes, previousTag: previous?.tag, state }));
+    logger.plain(formatPublishPlan({ dryRun, repo, pullRequest, tag, sha, remote, notes, previousTag: previous?.tag ?? (local ? '(none)' : '(unknown until fetched)'), state }));
     const summary = {
       version: versions, tag, sha, notes, pullRequest: { number: pullRequest.number, url: pullRequest.url, author: pullRequest.author?.login ?? null },
     };
@@ -162,16 +169,16 @@ export async function runPublish({
 
     if (!state.pushed) {
       at('push tag');
-      state.pushed = await pushOutcome(
-        () => pushTag(git, remote, tag),
-        async () => (await remoteTagCommits(git, remote, tag)).get(tag) === sha,
-        (outcome) => { state.pushed = outcome; },
-      );
+      await pushAndRecord({
+        push: () => pushTag(git, remote, tag),
+        remoteHasIt: async () => (await remoteTagCommits(git, remote, tag)).get(tag) === sha,
+        record: (pushed) => { state.pushed = pushed; },
+      });
       logger.success(`Pushed ${tag} to ${remote}`);
     }
 
     at('create GitHub release');
-    const releaseUrl = await createGitHubRelease(gh, { repo, tag, title: tag, notes: stripVersionMarker(pullRequest.body) });
+    const releaseUrl = await createGitHubRelease(gh, { repo, tag, title: tag, notes: releaseNotesFromBody(pullRequest.body, tag) });
     logger.success(`Created GitHub release ${releaseUrl}`);
     return { dryRun: false, ...summary, releaseUrl };
   } catch (error) {
@@ -190,7 +197,7 @@ function formatPublishPlan({ dryRun, repo, pullRequest, tag, sha, remote, notes,
     '',
     `  Repository:    ${repo}`,
     `  Pull request:  #${pullRequest.number} ${pullRequest.url} (${pullRequest.headRefName}, by ${pullRequest.author?.login ?? 'unknown'})`,
-    `  Version:       ${previousTag ?? '(none)'} -> ${tag}`,
+    `  Version:       ${previousTag} -> ${tag}`,
     `  Tag:           ${tag} at ${sha}`,
     '',
     dryRun ? 'Operations that would run:' : 'Operations:',

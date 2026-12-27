@@ -15,12 +15,13 @@ import { assertCutoffInBase, assertNoProductionRegression, assertProductionIsAnc
 import { GitHubClient } from '../github/client.js';
 import { assertPullRequestTargets, assertRemoteIsRepository } from '../github/preflight.js';
 import { ensurePullRequest, listMergedReleasePullRequests, renderTitle } from '../github/pull-request.js';
+import { interruptSignal } from '../utils/command-runner.js';
 import { createNullLogger } from '../utils/logger.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
 import { assertBranchAvailable, generateBranchName } from './release-branch.js';
 import { createFileCommit, formatSection, insertSection, readFileAt } from './changelog-file.js';
 import { filterReleasedCommits } from './released-commits.js';
-import { describePush, pushOutcome } from './push-outcome.js';
+import { describePush, pushAndRecord } from './push-outcome.js';
 import { bumpFor, latestVersionTag, nextVersion, parseVersionMarker } from './version.js';
 import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-summary.js';
 
@@ -45,6 +46,7 @@ export async function runRelease({
   const state = { branchCreated: false, pushed: false, branch: null };
   let step = 'initialize';
   const at = (name) => {
+    interruptSignal.throwIfAborted();
     step = name;
     logger.debug(`step: ${name}`);
   };
@@ -186,16 +188,24 @@ export async function runRelease({
 
     at('suggest version');
     const { tagPrefix, initialVersion } = config.release;
-    const latest = await latestVersionTag(git, prodRef, tagPrefix);
+    let remoteTags = new Map();
+    try {
+      remoteTags = await remoteTagCommits(git, remote, tagPrefix);
+    } catch (e) {
+      notes.push(`Could not check which version tags ${remote} has: ${e.message}`);
+    }
+    const latest = await latestVersionTag(git, prodRef, tagPrefix, { remoteTags });
     const bump = bumpFor(parsedCommits, typeAliases);
     const next = nextVersion(latest?.version ?? null, bump, initialVersion);
     const version = { previous: latest?.version ?? null, next, bump, tag: `${tagPrefix}${next}` };
     if (!latest) {
-      notes.push(`No ${tagPrefix}X.Y.Z tag is reachable from ${remote}/${productionBranch}, so ${version.tag} is suggested. If the remote has version tags, run "git fetch --tags".`);
+      notes.push(`No ${tagPrefix}X.Y.Z tag is reachable from ${remote}/${productionBranch}, so ${version.tag} is suggested.`);
     }
     if (commitCount > 0) {
       notes.push(...(await versionConflictNotes({
-        git, gh: ghRepo ? gh : null, repo: ghRepo, remote, productionBranch, branchPrefix: config.release.branchPrefix, tagPrefix, tag: version.tag,
+        // without any version tag the project may not use "publish" at all
+        git, gh: ghRepo && latest ? gh : null, repo: ghRepo, remoteTags, productionBranch,
+        branchPrefix: config.release.branchPrefix, tagPrefix, tag: version.tag,
       })));
     }
     const allExcluded = commitCount === 0 && excluded > 0;
@@ -288,11 +298,11 @@ export async function runRelease({
     let pullRequest = null;
     if (config.options.pushBranch) {
       at('push release branch');
-      state.pushed = await pushOutcome(
-        () => pushBranch(git, remote, branch),
-        async () => (await remoteBranchSha(git, remote, branch)) === head,
-        (outcome) => { state.pushed = outcome; },
-      );
+      await pushAndRecord({
+        push: () => pushBranch(git, remote, branch),
+        remoteHasIt: async () => (await remoteBranchSha(git, remote, branch)) === head,
+        record: (pushed) => { state.pushed = pushed; },
+      });
       logger.success(`Pushed ${branch} to ${remote}`);
     }
 
@@ -315,7 +325,7 @@ export async function runRelease({
       else logger.warn(`An open pull request already exists, none created: ${pullRequest.url}`);
     }
 
-    at('summary');
+    step = 'summary'; // not at(): everything is done, so an interrupt no longer matters
     logger.plain('');
     logger.plain(formatFinalSummary({ branch, cutoff: head, commitCount, pushed: state.pushed, pullRequest, config }));
     return { dryRun: false, plan, branch, cutoff, head, version, pullRequest, pushed: state.pushed, notesFile };
@@ -342,17 +352,11 @@ function annotate(error, step, state, config) {
  * taken, or an earlier release was merged but never tagged. Only notes, because a project may not
  * use version tags at all.
  */
-async function versionConflictNotes({ git, gh, repo, remote, productionBranch, branchPrefix, tagPrefix, tag }) {
+async function versionConflictNotes({ git, gh, repo, remoteTags, productionBranch, branchPrefix, tagPrefix, tag }) {
   const notes = [];
-  let remoteTags;
-  try {
-    remoteTags = await remoteTagCommits(git, remote, tagPrefix);
-  } catch (e) {
-    return [`Could not check which version tags ${remote} has: ${e.message}`];
-  }
   const exists = async (name) => remoteTags.has(name) || (await localTagCommit(git, name)) !== null;
   if (await exists(tag)) {
-    notes.push(`Tag ${tag} already exists but is not on ${productionBranch}, so "publish" will refuse this version. To use another one, edit the version in the first line of the PR description before publishing.`);
+    notes.push(`Tag ${tag} already exists, but not in the known history of ${productionBranch}. If ${productionBranch} is up to date here, "publish" will refuse this version: edit the version in the first line of the PR description to use another one.`);
   }
   if (!gh) return notes;
   try {

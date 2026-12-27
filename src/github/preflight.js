@@ -1,4 +1,4 @@
-import { repoSlug, repoWebUrl } from '../git/remote-url.js';
+import { remoteRepositories } from '../git/remote-url.js';
 import { GitHubError } from '../utils/errors.js';
 
 /**
@@ -7,13 +7,14 @@ import { GitHubError } from '../utils/errors.js';
  * other. Remotes that name no hosted repository, such as local paths, cannot be compared.
  */
 export async function assertRemoteIsRepository(gh, git, { remote, repo }) {
-  const slug = await repoSlug(git, remote);
   const same = (name) => name?.toLowerCase() === repo.toLowerCase();
-  if (!slug || same(slug)) return;
-  if (same(await gh.canonicalRepository((await repoWebUrl(git, remote)) ?? slug))) return; // renamed
-  throw new GitHubError(`Remote "${remote}" is ${slug}, but gh uses ${repo}.`, {
-    hint: 'Run "gh repo set-default" to pick the repository of the remote, or set git.remote to the matching remote.',
-  });
+  for (const { slug, url } of await remoteRepositories(git, remote)) {
+    if (same(slug)) continue;
+    if (same(await gh.canonicalRepository(url ?? slug))) continue; // renamed
+    throw new GitHubError(`Remote "${remote}" is ${slug}, but gh uses ${repo}.`, {
+      hint: 'Run "gh repo set-default" to pick the repository of the remote, or set git.remote to the matching remote. A remote can also have a separate push URL: see "git remote -v".',
+    });
+  }
 }
 
 /**
