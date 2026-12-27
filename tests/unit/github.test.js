@@ -280,6 +280,7 @@ describe('assertRemoteIsRepository', () => {
   it('accepts the same repository over HTTPS and SSH', async () => {
     await expect(check({ fetch: GH })).resolves.toBeUndefined();
     await expect(check({ fetch: 'git@github.com:Acme/Widgets.git' })).resolves.toBeUndefined();
+    await expect(check({ fetch: 'https://www.github.com/acme/widgets.git' })).resolves.toBeUndefined();
     await expect(check({ fetch: 'ssh://git@ssh.github.com:443/acme/widgets' })).resolves.toBeUndefined();
     await expect(check({ fetch: 'https://ghe.example.com:8443/acme/widgets', host: 'ghe.example.com:8443' })).resolves.toBeUndefined();
   });

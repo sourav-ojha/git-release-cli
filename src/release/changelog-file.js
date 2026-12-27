@@ -40,8 +40,10 @@ export function insertSection(existing, section) {
 }
 
 /** "# Changelog" or "# Changes in 2.x", but not a release such as "# [1.1.0](…)" or "# 2024-02-01". */
-const isTitle = (line) => /^\uFEFF?# /.test(line)
-  && (/change|history|release notes/i.test(line) || !/\d+\.\d|\d{4}-\d{2}-\d{2}/.test(line));
+function isTitle(line) {
+  const text = line.replace(/\]\([^)]*\)/g, ']'); // a link target can contain any word
+  return /^\uFEFF?# /.test(text) && (/change|history|release notes/i.test(text) || !/\d+\.\d|\d{4}-\d{2}-\d{2}/.test(text));
+}
 
 /** Indexes of Markdown `#` headings, ignoring fenced code blocks and HTML comments. */
 function headingLines(lines) {
@@ -50,7 +52,7 @@ function headingLines(lines) {
   let commented = false;
   lines.forEach((line, i) => {
     if (commented) commented = !line.includes('-->');
-    else if (!fenced && /<!--(?!.*-->)/.test(line)) commented = true;
+    else if (!fenced && /^\uFEFF? {0,3}<!--(?!.*-->)/.test(line)) commented = true;
     else if (/^ {0,3}(```|~~~)/.test(line)) fenced = !fenced;
     else if (!fenced && /^\uFEFF?#{1,6} /.test(line)) found.push(i);
   });

@@ -10,8 +10,8 @@ const PATTERNS = [
   new RegExp(`^https?://(?:[^@/]+@)?([A-Za-z0-9.-]+)(?::\\d+)?/(${SEGMENT})/(${SEGMENT}?)(?:\\.git)?/?$`),
 ];
 
-/** ssh.github.com is GitHub's SSH endpoint on port 443; the web site is github.com. */
-const webHost = (host) => host.replace(/^ssh\.github\.com$/i, 'github.com');
+/** www.github.com and ssh.github.com (GitHub's SSH endpoint on port 443) are github.com. */
+const webHost = (host) => host.replace(/^(ssh|www)\.github\.com$/i, 'github.com');
 
 function parseRemote(url) {
   for (const re of PATTERNS) {
@@ -46,14 +46,15 @@ export async function remoteRepositories(git, remote) {
 
 /**
  * Replace an alias from the SSH configuration (`git@github-work:o/r`) with the host it stands for.
- * A real host name that SSH merely reaches through an address or tunnel is kept.
+ * A real host name that SSH merely reaches through an address, tunnel or subdomain is kept.
  */
 async function followAlias(git, repository) {
   if (!repository?.ssh || repository.host.toLowerCase() === 'github.com') return repository;
   // -G only prints the configuration that would be used
   const r = await git.runner('ssh', ['-T', '-G', '--', repository.host], { timeout: 10_000 }).catch(() => null);
   const host = r?.code === 0 ? /^hostname (\S+)$/im.exec(r.stdout)?.[1] : null;
-  return host && !isIP(host) ? { ...repository, host: webHost(host) } : repository;
+  const keep = !host || isIP(host) || host.toLowerCase().endsWith(`.${repository.host.toLowerCase()}`);
+  return keep ? repository : { ...repository, host: webHost(host) };
 }
 
 /**

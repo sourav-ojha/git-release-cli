@@ -20,6 +20,7 @@ describe('repoWebUrl', () => {
     ['https://user:token@github.com/acme/widgets.git/', 'https://github.com/acme/widgets'],
     ['https://ghe.example.com:8443/acme/widgets', 'https://ghe.example.com/acme/widgets'],
     ['http://github.com/acme/widgets', 'https://github.com/acme/widgets'],
+    ['https://www.github.com/o/r.git', 'https://github.com/o/r'],
     ['ssh://git@ssh.github.com:443/o/r.git', 'https://github.com/o/r'],
     ['ssh://user:pw@host.com/o/r', 'https://host.com/o/r'],
     ['git@github.com:o/r.js.git/', 'https://github.com/o/r.js'],
@@ -40,7 +41,8 @@ describe('repoWebUrl: configured and expanded URLs', () => {
     expect(await repoWebUrl(gitWith({ raw: 'gh:o/r', expanded: 'git@github.com:o/r.git' }), 'origin')).toBe('https://github.com/o/r');
   });
   it('keeps the name of a host that SSH only reaches through another address', async () => {
-    const ssh = { 'github.com': 'tunnel.corp.example', 'ghe.example.com': '10.0.0.7' };
+    const ssh = { 'github.com': 'tunnel.corp.example', 'ghe.example.com': '10.0.0.7', 'gitlab.com': 'altssh.gitlab.com' };
+    expect(await repoWebUrl(gitWith({ raw: 'git@gitlab.com:o/r.git', ssh }), 'origin')).toBe('https://gitlab.com/o/r');
     expect(await repoWebUrl(gitWith({ raw: 'git@github.com:o/r.git', ssh }), 'origin')).toBe('https://github.com/o/r');
     expect(await repoWebUrl(gitWith({ raw: 'git@ghe.example.com:o/r.git', ssh }), 'origin')).toBe('https://ghe.example.com/o/r');
   });
