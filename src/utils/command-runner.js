@@ -1,8 +1,29 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { CommandError, MissingBinaryError } from './errors.js';
+import os from 'node:os';
+import { CommandError, InterruptedError, MissingBinaryError } from './errors.js';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+
+const running = new Set();
+const interruption = new AbortController();
+
+/** Aborted once `interrupt` was called; its reason is an InterruptedError. */
+export const interruptSignal = interruption.signal;
+
+/**
+ * Stop the running programs and refuse to start new ones, so the command in progress fails
+ * through its normal error path and can still report what it left behind.
+ */
+export function interrupt(signal) {
+  interruption.abort(new InterruptedError(signal, os.constants.signals[signal]));
+  for (const child of running) stop(child);
+}
+
+function stop(child) {
+  child.kill('SIGTERM');
+  setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+}
 
 /**
  * Run a program without a shell. Arguments are always passed as an array.
@@ -11,6 +32,7 @@ const DEFAULT_TIMEOUT_MS = 120_000;
  */
 export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_MS, env } = {}) {
   return new Promise((resolve, reject) => {
+    if (interruptSignal.aborted) throw interruptSignal.reason;
     let child;
     try {
       child = spawn(command, args, {
@@ -25,6 +47,7 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
       return;
     }
 
+    running.add(child);
     const out = [];
     const err = [];
     let timedOut = false;
@@ -32,14 +55,14 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
     const timer = timeout
       ? setTimeout(() => {
           timedOut = true;
-          child.kill('SIGTERM');
-          setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+          stop(child);
         }, timeout)
       : null;
 
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
+      running.delete(child);
       if (timer) clearTimeout(timer);
       fn(value);
     };
@@ -57,6 +80,10 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
       }
     });
     child.on('close', (code, signal) => {
+      if (interruptSignal.aborted && code !== 0) {
+        finish(reject, interruptSignal.reason);
+        return;
+      }
       if (timedOut) {
         finish(
           reject,

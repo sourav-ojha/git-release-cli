@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { repoWebUrl, webUrlFromRemote } from '../../src/git/remote-url.js';
+import { repoWebUrl, slugFromRemote, webUrlFromRemote } from '../../src/git/remote-url.js';
 import { GitClient } from '../../src/git/client.js';
 
 describe('webUrlFromRemote', () => {
@@ -21,6 +21,15 @@ describe('webUrlFromRemote', () => {
     'https://github.com/acme/widgets/extra', 'git@github.com:acme/wid gets.git',
     'git@github-work:acme/widgets.git', 'https://user:p@ss@host.com/o/r', 'git://github.com/o/r', 'git+ssh://git@github.com/o/r',
   ])('returns null for %s', (url) => expect(webUrlFromRemote(url)).toBeNull());
+});
+
+describe('slugFromRemote', () => {
+  it.each([
+    ['git@github.com:acme/widgets.git', 'acme/widgets'],
+    ['git@github-work:acme/widgets.git', 'acme/widgets'],
+    ['https://user:token@github.com/acme/widgets', 'acme/widgets'],
+    ['/srv/widgets.git', null],
+  ])('%s -> %s', (url, slug) => expect(slugFromRemote(url)).toBe(slug));
 });
 
 describe('repoWebUrl', () => {

@@ -10,16 +10,18 @@ import { repoWebUrl } from '../git/remote-url.js';
 import {
   assertRemoteExists, currentBranch, fetchRemote, isShallowRepository, isWorkingTreeClean, resolveRepositoryRoot,
 } from '../git/repository.js';
+import { localTagCommit, remoteTagCommits } from '../git/tags.js';
 import { assertCutoffInBase, assertNoProductionRegression, assertProductionIsAncestor } from '../git/validation.js';
 import { GitHubClient } from '../github/client.js';
-import { assertPullRequestTargets } from '../github/preflight.js';
-import { ensurePullRequest, renderTitle } from '../github/pull-request.js';
+import { assertPullRequestTargets, assertRemoteIsRepository } from '../github/preflight.js';
+import { ensurePullRequest, listMergedReleasePullRequests, renderTitle } from '../github/pull-request.js';
 import { createNullLogger } from '../utils/logger.js';
 import { ReleaseError, SafetyError, UserAbortError } from '../utils/errors.js';
 import { assertBranchAvailable, generateBranchName } from './release-branch.js';
 import { createFileCommit, formatSection, insertSection, readFileAt } from './changelog-file.js';
 import { filterReleasedCommits } from './released-commits.js';
-import { bumpFor, latestVersionTag, nextVersion } from './version.js';
+import { describePush, pushOutcome } from './push-outcome.js';
+import { bumpFor, latestVersionTag, nextVersion, parseVersionMarker } from './version.js';
 import { buildPullRequestBody, formatFinalSummary, formatPlan } from './release-summary.js';
 
 /**
@@ -79,6 +81,7 @@ export async function runRelease({
         await gh.assertInstalled();
         await gh.assertAuthenticated();
         ghRepo = await gh.resolveRepository();
+        await assertRemoteIsRepository(gh, git, { remote, repo: ghRepo });
         const pr = config.pullRequest;
         const preflight = await assertPullRequestTargets(gh, {
           repo: ghRepo, labels: pr.labels, reviewers: pr.reviewers, assignees: pr.assignees,
@@ -161,9 +164,10 @@ export async function runRelease({
     at('generate release notes');
     let rawCommits = await listCommitsInRange(git, prodRef, cutoff, { includeMerges: config.changelog.includeMerges });
     if (squash && rawCommits.length) {
-      // Read production by time, not from the merge-base: once production is merged back into the
-      // base branch the merge-base is the production tip, yet the released base commits are still
-      // outside production's history. Only squashes made at or after a commit can list it.
+      // Read all of production, not just what follows the merge-base: once production is merged
+      // back into the base branch the merge-base is the production tip, yet the released base
+      // commits are still outside production's history. Only squashes made at or after a commit
+      // can list it.
       const since = rawCommits.reduce((min, c) => Math.min(min, c.committedAt), Infinity);
       const productionCommits = await listCommitMessagesSince(git, productionSha, since);
       const { kept, omitted } = filterReleasedCommits(rawCommits, productionCommits);
@@ -183,11 +187,16 @@ export async function runRelease({
     at('suggest version');
     const { tagPrefix, initialVersion } = config.release;
     const latest = await latestVersionTag(git, prodRef, tagPrefix);
-    const bump = bumpFor(parsedCommits);
+    const bump = bumpFor(parsedCommits, typeAliases);
     const next = nextVersion(latest?.version ?? null, bump, initialVersion);
     const version = { previous: latest?.version ?? null, next, bump, tag: `${tagPrefix}${next}` };
     if (!latest) {
       notes.push(`No ${tagPrefix}X.Y.Z tag is reachable from ${remote}/${productionBranch}, so ${version.tag} is suggested. If the remote has version tags, run "git fetch --tags".`);
+    }
+    if (commitCount > 0) {
+      notes.push(...(await versionConflictNotes({
+        git, gh: ghRepo ? gh : null, repo: ghRepo, remote, productionBranch, branchPrefix: config.release.branchPrefix, tagPrefix, tag: version.tag,
+      })));
     }
     const allExcluded = commitCount === 0 && excluded > 0;
     if (allExcluded) notes.push(`All ${excluded} commit(s) after ${productionBranch} were excluded by changelog.exclude; there is nothing to release.`);
@@ -205,10 +214,16 @@ export async function runRelease({
     const changelogFile = config.changelog.file;
     const changelogCommitMessage = `chore(release): ${version.tag}`;
     if (changelogFile) {
+      at('verify changelog file');
+      await readFileAt(git, cutoff, changelogFile); // fails now, not after the confirmation
       notes.push(`After merging, merge ${productionBranch} back into ${baseBranch}: the ${changelogFile} commit exists only on the release branch, and the next release requires it in ${baseBranch}.`);
+    } else if (!squash) {
+      notes.push(`After merging, merge ${productionBranch} back into ${baseBranch}: the next release requires the merge commit in ${baseBranch}.`);
     }
     const { body, truncated } = buildPullRequestBody({
       branch, base: baseBranch, production: productionBranch, cutoff, commitCount, markdown, version,
+      // Projects that do not use version tags should not see a made-up version in their PRs.
+      showVersion: Boolean(latest || changelogFile || config.pullRequest.title.includes('{version}')),
     });
     if (truncated) notes.push("PR description truncated to fit GitHub's limit; use --notes-file for the full notes.");
     const plan = {
@@ -244,7 +259,7 @@ export async function runRelease({
     at('confirm');
     if (!yes) {
       const ok = await confirm?.(`Create ${branch}${config.options.pushBranch ? ', push it' : ''}${config.options.createPullRequest ? ' and open a pull request' : ''}?`);
-      if (!ok) throw new UserAbortError();
+      if (!ok) throw new UserAbortError(notesFile ? 'Aborted by user. Nothing was changed apart from the notes file.' : undefined);
     }
 
     let head = cutoff;
@@ -273,8 +288,11 @@ export async function runRelease({
     let pullRequest = null;
     if (config.options.pushBranch) {
       at('push release branch');
-      await pushBranch(git, remote, branch);
-      state.pushed = true;
+      state.pushed = await pushOutcome(
+        () => pushBranch(git, remote, branch),
+        async () => (await remoteBranchSha(git, remote, branch)) === head,
+        (outcome) => { state.pushed = outcome; },
+      );
       logger.success(`Pushed ${branch} to ${remote}`);
     }
 
@@ -311,11 +329,40 @@ function annotate(error, step, state, config) {
   err.step ??= step;
   if (state.branchCreated) {
     err.partialState.push(`Local branch "${state.branch}" was created and left in place.`);
-    if (state.pushed) err.partialState.push(`Branch "${state.branch}" was pushed to "${config.git.remote}" and left in place.`);
-    else if (config.options.pushBranch) err.partialState.push('The branch was NOT pushed.');
+    if (config.options.pushBranch) err.partialState.push(describePush(`Branch "${state.branch}"`, config.git.remote, state.pushed));
     err.partialState.push(`Delete the local branch: git branch -D ${state.branch}`);
-    if (state.pushed) err.partialState.push(`Delete the remote branch: git push ${config.git.remote} --delete refs/heads/${state.branch}`);
+    if (state.pushed !== false) err.partialState.push(`Delete the remote branch: git push ${config.git.remote} --delete refs/heads/${state.branch}`);
     err.partialState.push('Nothing was rolled back or deleted. Inspect it, then resume manually or delete the branch yourself.');
   }
   return err;
+}
+
+/**
+ * Notes about versions that would make `publish` refuse this release later: the suggested tag is
+ * taken, or an earlier release was merged but never tagged. Only notes, because a project may not
+ * use version tags at all.
+ */
+async function versionConflictNotes({ git, gh, repo, remote, productionBranch, branchPrefix, tagPrefix, tag }) {
+  const notes = [];
+  let remoteTags;
+  try {
+    remoteTags = await remoteTagCommits(git, remote, tagPrefix);
+  } catch (e) {
+    return [`Could not check which version tags ${remote} has: ${e.message}`];
+  }
+  const exists = async (name) => remoteTags.has(name) || (await localTagCommit(git, name)) !== null;
+  if (await exists(tag)) {
+    notes.push(`Tag ${tag} already exists but is not on ${productionBranch}, so "publish" will refuse this version. To use another one, edit the version in the first line of the PR description before publishing.`);
+  }
+  if (!gh) return notes;
+  try {
+    const [merged] = await listMergedReleasePullRequests(gh, { repo, base: productionBranch, branchPrefix });
+    const version = parseVersionMarker(merged?.body);
+    if (version && !(await exists(`${tagPrefix}${version}`))) {
+      notes.push(`Release ${merged.url} (${tagPrefix}${version}) is merged but not published. Run "release-cli publish" for it first, otherwise this release does not count from ${tagPrefix}${version}.`);
+    }
+  } catch (e) {
+    notes.push(`Could not check for unpublished releases: ${e.message}`);
+  }
+  return notes;
 }

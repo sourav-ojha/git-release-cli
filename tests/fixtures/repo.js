@@ -54,7 +54,7 @@ export function createFixture() {
     git: (...a) => git(work, ...a),
     pushDev: () => git(work, 'push', '-q', 'origin', 'dev'),
     snapshot: () => ({
-      local: git(work, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes'),
+      local: git(work, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'),
       remote: git(remote, 'for-each-ref', '--format=%(refname) %(objectname)'),
       status: git(work, 'status', '--porcelain'),
       head: git(work, 'symbolic-ref', 'HEAD'),

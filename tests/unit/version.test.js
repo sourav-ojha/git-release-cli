@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bumpFor, formatVersionMarker, nextVersion, parseSemver, parseVersionMarker, VERSION_MARKER } from '../../src/release/version.js';
+import { bumpFor, formatVersionMarker, nextVersion, parseSemver, parseVersionMarker, stripVersionMarker } from '../../src/release/version.js';
 import { renderTitle } from '../../src/github/pull-request.js';
 import { validateConfig } from '../../src/config/loader.js';
 
@@ -14,6 +14,10 @@ describe('bumpFor', () => {
   it('minor for a feature', () => expect(bumpFor([c('fix'), c('feat')])).toBe('minor'));
   it('patch otherwise', () => expect(bumpFor([c('fix'), c(null)])).toBe('patch'));
   it('null for no commits', () => expect(bumpFor([])).toBeNull());
+  it('resolves type aliases', () => {
+    expect(bumpFor([c('feature')], { feature: 'feat' })).toBe('minor');
+    expect(bumpFor([c('feat')], { feat: 'chore' })).toBe('patch');
+  });
 });
 
 describe('nextVersion', () => {
@@ -37,7 +41,16 @@ describe('version marker', () => {
     expect(parseVersionMarker(body)).toBe('1.3.0');
   });
   it('returns null without a marker', () => expect(parseVersionMarker('no marker')).toBeNull());
-  it('exports the marker pattern', () => expect(VERSION_MARKER.exec('x <!-- release-cli:version=2.0.0 -->\r\n')[1]).toBe('2.0.0'));
+  it('accepts CRLF bodies and any line', () => expect(parseVersionMarker('Edited\r\n<!-- release-cli:version=2.0.0 -->\r\nx')).toBe('2.0.0'));
+  it('ignores marker text inside another line, such as a commit subject', () => {
+    expect(parseVersionMarker('- Fix <!-- release-cli:version=7.7.7 --> (abc)')).toBeNull();
+  });
+  it.each(['01.2.3', '99999999999999999999999.0.0'])('rejects the malformed version %s', (v) => {
+    expect(parseVersionMarker(formatVersionMarker(v))).toBeNull();
+  });
+  it('is removed from the notes with its line break', () => {
+    expect(stripVersionMarker('<!-- release-cli:version=2.0.0 -->\r\nNotes\r\n')).toBe('Notes');
+  });
 });
 
 describe('{version} placeholder and config', () => {

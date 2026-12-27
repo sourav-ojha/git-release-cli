@@ -14,19 +14,39 @@ export function formatSection({ tag, date, utc = false, markdown }) {
 }
 
 /**
- * Put the new section at the top of a changelog: below an H1 title when the file has one,
- * otherwise before everything. A missing file gets a `# Changelog` title.
+ * Add the new section above the older ones: before the first heading below the title and
+ * introduction, but after an "Unreleased" section, which stays on top. A file with neither a
+ * title nor sections gets it first; a missing file is created with a `# Changelog` title.
+ * The file's line endings are kept.
  */
 export function insertSection(existing, section) {
   if (existing === null) return `# Changelog\n\n${section}`;
-  const lines = existing.split('\n');
-  if (lines[0].startsWith('# ')) {
-    let i = 1;
-    while (i < lines.length && lines[i].trim() === '') i += 1;
-    const rest = lines.slice(i).join('\n');
-    return `${lines[0]}\n\n${section}${rest ? `\n${rest}` : ''}`;
+  if (existing.trim() === '') return section;
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  const lines = existing.split(/\r?\n/);
+  const headings = headingLines(lines);
+  if (headings[0] === 0 && /^\uFEFF?# /.test(lines[0])) headings.shift();
+  else if (headings.length === 0) headings.push(0);
+  if (/^## \[?unreleased\b/i.test(lines[headings[0]] ?? '')) {
+    headings.shift();
+    while (headings.length && !lines[headings[0]].startsWith('## ')) headings.shift();
   }
-  return existing.trim() === '' ? section : `${section}\n${existing}`;
+  const at = headings[0] ?? lines.length;
+  const before = lines.slice(0, at).join('\n').trimEnd();
+  const after = lines.slice(at).join('\n');
+  const text = `${before ? `${before}\n\n` : ''}${section}${after ? `\n${after}` : ''}`;
+  return eol === '\n' ? text : text.replace(/\n/g, eol);
+}
+
+/** Indexes of Markdown `#` headings, ignoring fenced code blocks. */
+function headingLines(lines) {
+  const found = [];
+  let fenced = false;
+  lines.forEach((line, i) => {
+    if (/^ {0,3}(```|~~~)/.test(line)) fenced = !fenced;
+    else if (!fenced && /^\uFEFF?#{1,6} /.test(line)) found.push(i);
+  });
+  return found;
 }
 
 /** Current content of `file` at `commit`, its mode, or null when the file does not exist there. */

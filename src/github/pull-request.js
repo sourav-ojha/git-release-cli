@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { GitHubError } from '../utils/errors.js';
+import { GitHubError, ReleaseError } from '../utils/errors.js';
 import { formatLongDate } from '../utils/date.js';
 
 /** Replace {date}, {branch}, {commit}, {version}. Unknown placeholders are rejected by the config schema. */
@@ -10,26 +10,30 @@ export function renderTitle(template, { date, branch, commit, version = '', utc 
   return template.replace(/\{(date|branch|commit|version)\}/g, (_m, key) => values[key]);
 }
 
+/** gh reads --label values as CSV, so a comma or quote in a label name must be quoted. */
+const csvField = (text) => (/[",]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+
 /** Build `gh pr create` arguments (pure; no shell strings). */
 export function buildCreateArgs({ repo, base, head, title, bodyFile, draft, labels = [], reviewers = [], assignees = [] }) {
   const args = ['pr', 'create'];
   if (repo) args.push('--repo', repo);
   args.push('--base', base, '--head', head, '--title', title, '--body-file', bodyFile);
   if (draft) args.push('--draft');
-  for (const l of labels) args.push('--label', l);
+  for (const l of labels) args.push('--label', csvField(l));
   for (const r of reviewers) args.push('--reviewer', r);
   for (const a of assignees) args.push('--assignee', a);
   return args;
 }
 
 /**
- * Find PRs with this head/base in any state.
+ * Find PRs with this head/base in any state. Fork PRs are left out: anyone can open one from a
+ * branch of the same name.
  * @returns {Promise<{number:number,url:string,state:string}[]>}
  */
 export async function findPullRequests(gh, { repo, base, head }) {
   const args = ['pr', 'list'];
   if (repo) args.push('--repo', repo);
-  args.push('--head', head, '--base', base, '--state', 'all', '--json', 'number,url,state,headRefName,baseRefName', '--limit', '20');
+  args.push('--head', head, '--base', base, '--state', 'all', '--json', 'number,url,state,headRefName,baseRefName,isCrossRepository', '--limit', '20');
   const out = await gh.exec(args);
   let list;
   try {
@@ -37,7 +41,7 @@ export async function findPullRequests(gh, { repo, base, head }) {
   } catch (cause) {
     throw new GitHubError('Could not parse "gh pr list" output.', { cause });
   }
-  return list.filter((pr) => pr.headRefName === head && pr.baseRefName === base);
+  return list.filter((pr) => pr.headRefName === head && pr.baseRefName === base && pr.isCrossRepository === false);
 }
 
 /**
@@ -45,6 +49,7 @@ export async function findPullRequests(gh, { repo, base, head }) {
  * - open PR: reused, nothing created
  * - merged PR for this head: refuse
  * - closed PR: warn, create a new one
+ * When gh fails, the error's `partialState` names the PR if one was created anyway.
  * @returns {Promise<{url:string, created:boolean}>}
  */
 export async function ensurePullRequest(gh, params, { logger } = {}) {
@@ -64,15 +69,32 @@ export async function ensurePullRequest(gh, params, { logger } = {}) {
   const bodyFile = path.join(dir, 'release-notes.md');
   try {
     await writeFile(bodyFile, body, { mode: 0o600, flag: 'wx' });
-    const out = await gh.exec(buildCreateArgs({ ...params, bodyFile }));
-    const url = out.split('\n').map((l) => l.trim()).filter(Boolean).pop();
-    if (!url || !/^https?:\/\//.test(url)) {
-      throw new GitHubError(`"gh pr create" did not return a pull request URL (output: ${out || 'empty'}).`);
-    }
-    return { url, created: true };
+    const result = await gh.tryExec(buildCreateArgs({ ...params, bodyFile }));
+    const out = result.stdout.trim();
+    const url = out.split('\n').map((l) => l.trim()).filter((l) => /^https?:\/\//.test(l)).pop();
+    if (result.code === 0 && url) return { url, created: true };
+    const error = result.code === 0
+      ? new GitHubError(`"gh pr create" did not return a pull request URL (output: ${out || 'empty'}).`)
+      : new GitHubError(`gh pr create failed: ${result.stderr.trim() || out || `exit ${result.code}`}`);
+    throw Object.assign(error, { pullRequestUrl: url });
+  } catch (cause) {
+    const error = cause instanceof ReleaseError ? cause : new GitHubError(cause.message, { cause });
+    error.partialState.push(...(await describeLeftover(gh, params, error.pullRequestUrl)));
+    throw error;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** gh can create the PR and then fail (adding labels or reviewers) or time out: find out which. */
+async function describeLeftover(gh, params, knownUrl) {
+  let url = knownUrl;
+  try {
+    url ??= (await findPullRequests(gh, params)).find((pr) => pr.state === 'OPEN')?.url;
+  } catch {
+    return [`A pull request for ${params.head} may have been created; check with: gh pr list --head ${params.head}`];
+  }
+  return url ? [`Pull request ${url} was created and left open. Finish it there (labels, reviewers, assignees) instead of re-running.`] : [];
 }
 
 const MERGED_FIELDS = 'number,url,state,headRefName,baseRefName,mergeCommit,mergedAt,body,isCrossRepository,author';
@@ -111,17 +133,22 @@ export async function findMergedReleasePullRequest(gh, { repo, base, branchPrefi
     }
     return pr;
   }
-  const list = parseJson(
-    await gh.exec(['pr', 'list', '--repo', repo, '--state', 'merged', '--base', base, '--json', MERGED_FIELDS, '--limit', '100']),
-    'gh pr list',
-  ) ?? [];
-  const candidates = list
-    .filter((pr) => pr.baseRefName === base && pr.isCrossRepository === false && pr.headRefName?.startsWith(`${branchPrefix}/`))
-    .sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)));
-  if (!candidates.length) {
+  const [latest] = await listMergedReleasePullRequests(gh, { repo, base, branchPrefix });
+  if (!latest) {
     throw new GitHubError(`No merged release pull request (${branchPrefix}/* -> ${base}) found.`, {
       hint: 'Merge the release pull request first, or pass --pr <number>.',
     });
   }
-  return candidates[0];
+  return latest;
+}
+
+/** Merged same-repository PRs from `<branchPrefix>/...` branches into `base`, newest merge first. */
+export async function listMergedReleasePullRequests(gh, { repo, base, branchPrefix }) {
+  const list = parseJson(
+    await gh.exec(['pr', 'list', '--repo', repo, '--state', 'merged', '--base', base, '--json', MERGED_FIELDS, '--limit', '100']),
+    'gh pr list',
+  ) ?? [];
+  return list
+    .filter((pr) => pr.baseRefName === base && pr.isCrossRepository === false && pr.headRefName?.startsWith(`${branchPrefix}/`))
+    .sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)));
 }

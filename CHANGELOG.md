@@ -5,6 +5,10 @@
 - PR preflight: labels, reviewers and assignees are verified before the release branch is created or pushed.
 - PR descriptions are truncated at a line boundary to stay under GitHub's 65,536-character body limit.
 - After a partial failure, the error prints the exact commands to delete the local and (if pushed) remote release branch.
+- An open pull request from a fork is no longer mistaken for the release PR when it uses the same branch name.
+- A push whose reply is lost is reported by what the remote has, and a PR that `gh` created before failing is listed. Ctrl-C and `SIGTERM` print the same report.
+- Release and publish refuse to run when `gh` works on another repository than the configured remote.
+- Control characters in commit messages no longer reach the terminal or the notes.
 - Squash mode no longer hides a new commit whose subject repeats one from an earlier release; matching now considers commit times and counts each listed line once. Released commits also stay out of the notes after production is merged back into the base branch.
 - New `release.timezone` (`local` | `utc`, default `local`) for the branch timestamp and `{date}` in the PR title.
 - Version suggestion from Conventional Commits and the latest production tag (`release.tagPrefix`, `release.initialVersion`), shown in the plan, available as `{version}` in the PR title, and recorded in the PR body.

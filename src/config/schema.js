@@ -106,8 +106,8 @@ const changelogSchema = z
       .min(1)
       .max(200)
       .regex(/^[A-Za-z0-9._/-]+$/, 'changelog.file may only contain letters, digits, ".", "_", "-" and "/"')
-      .refine((v) => !v.startsWith('/') && !v.startsWith('-') && !v.endsWith('/') && !v.split('/').includes('..'), {
-        message: 'changelog.file must be a relative path inside the repository',
+      .refine((v) => !v.startsWith('-') && !v.split('/').some((part) => ['', '.', '..'].includes(part)), {
+        message: 'changelog.file must be a plain relative path inside the repository, such as CHANGELOG.md or docs/CHANGELOG.md',
       })
       .nullable()
       .default(null),

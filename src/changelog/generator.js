@@ -8,11 +8,11 @@ const ISSUE_REF = /(^|[\s(])#(\d+)(?=$|[\s),.:;!?\]])/g;
 function formatItem(commit, { includeAuthors, repoUrl }) {
   const scope = commit.scope ? `**${commit.scope}:** ` : '';
   const author = includeAuthors && commit.author ? ` — ${commit.author}` : '';
-  const subject = repoUrl ? commit.subject.replace(ISSUE_REF, `$1[#$2](${repoUrl}/issues/$2)`) : commit.subject;
+  const link = (text) => (repoUrl ? text.replace(ISSUE_REF, `$1[#$2](${repoUrl}/issues/$2)`) : text);
   const hash = repoUrl ? `[${commit.shortHash}](${repoUrl}/commit/${commit.hash})` : commit.shortHash;
-  const lines = [`- ${scope}${subject} (${hash})${author}`];
+  const lines = [`- ${scope}${link(commit.subject)} (${hash})${author}`];
   for (const note of commit.breakingNotes) {
-    const [first, ...rest] = note.split('\n');
+    const [first, ...rest] = link(note).split('\n');
     lines.push(`  - **BREAKING:** ${first}`);
     for (const line of rest) if (line.trim()) lines.push(`    ${line.trim()}`);
   }

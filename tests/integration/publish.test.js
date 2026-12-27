@@ -1,7 +1,12 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GitClient } from '../../src/git/client.js';
+import { createAnnotatedTag, pushTag } from '../../src/git/tags.js';
+import { CommandError } from '../../src/utils/errors.js';
+import { run } from '../../src/utils/command-runner.js';
+import { createNullLogger } from '../../src/utils/logger.js';
 import { runPublish } from '../../src/release/publish-manager.js';
 import { createFixture, git, gitAt, makeConfig } from '../fixtures/repo.js';
 
@@ -13,7 +18,7 @@ let logFile;
 let mergeSha;
 const originalPath = process.env.PATH;
 const fakeDir = path.resolve('tests/fixtures/fake-gh');
-const ENV_KEYS = ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_PR_VIEW', 'GH_FAKE_RELEASE', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+const ENV_KEYS = ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_PR_VIEW', 'GH_FAKE_RELEASE', 'GH_FAKE_RELEASE_VIEW', 'GH_FAKE_CANONICAL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
 
 const prJson = (over = {}) => ({
   number: 5, url: 'https://github.com/acme/widgets/pull/5', state: 'MERGED', headRefName: HEAD, baseRefName: 'main',
@@ -76,22 +81,22 @@ describe('publish', () => {
     expect(calls().some((c) => c.args[0] === 'release')).toBe(false);
   });
 
-  it('refuses when the tag already exists on the remote', async () => {
-    git(fx.remote, 'tag', 'v1.3.0', 'main');
+  it('refuses when the tag exists on the remote at another commit', async () => {
+    git(fx.remote, 'tag', 'v1.3.0', 'main^');
     fx.git('config', 'remote.origin.tagOpt', '--no-tags'); // fetch must not bring the tag in
     const err = await publish().catch((e) => e);
-    expect(err.message).toMatch(/Tag "v1.3.0" already exists on remote "origin"/);
+    expect(err.message).toMatch(/Tag "v1.3.0" already exists on remote "origin" at another commit/);
     expect(fx.git('tag', '--list')).toBe('');
   });
 
-  it('refuses when the tag already exists locally', async () => {
-    fx.git('tag', 'v1.3.0', 'main');
-    await expect(publish()).rejects.toThrow(/Tag "v1.3.0" already exists locally/);
+  it('refuses when the tag exists locally at another commit', async () => {
+    fx.git('tag', 'v1.3.0', 'main^');
+    await expect(publish()).rejects.toThrow(/Tag "v1.3.0" already exists locally at another commit/);
   });
 
   it('refuses a PR body without a version marker', async () => {
     process.env.GH_FAKE_PR_LIST = JSON.stringify([prJson({ body: 'no marker here' })]);
-    await expect(publish()).rejects.toThrow(/no release-cli version marker/);
+    await expect(publish()).rejects.toThrow(/no valid release-cli version marker/);
   });
 
   it('refuses a merge commit that is not on production', async () => {
@@ -149,5 +154,122 @@ describe('publish', () => {
     expect(err.partialState).toContain('Delete the local tag: git tag -d v1.3.0');
     expect(err.partialState).toContain('Delete the remote tag: git push origin --delete refs/tags/v1.3.0');
     expect(remoteTag('v1.3.0')).toBe(mergeSha);
+  });
+});
+
+describe('publish: resuming and refusing to re-release', () => {
+  const failOnce = async () => {
+    process.env.GH_FAKE_RELEASE = 'fail';
+    const err = await publish().catch((e) => e);
+    delete process.env.GH_FAKE_RELEASE;
+    return err;
+  };
+  const tagObject = () => git(fx.remote, 'rev-parse', 'refs/tags/v1.3.0');
+
+  it('a re-run finishes a publish whose GitHub release failed', async () => {
+    const err = await failOnce();
+    expect(err.partialState.join('\n')).toMatch(/Run publish again to finish/);
+    const before = tagObject();
+    const result = await publish();
+    expect(result.releaseUrl).toBe('https://github.com/acme/widgets/releases/tag/v1.3.0');
+    expect(tagObject()).toBe(before);
+  });
+
+  it('a re-run finishes a publish whose tag push failed', async () => {
+    fx.git('remote', 'set-url', '--push', 'origin', path.join(fx.root, 'nope.git'));
+    await expect(publish()).rejects.toThrow(/push/);
+    fx.git('remote', 'set-url', '--push', 'origin', fx.remote);
+    await publish();
+    expect(remoteTag('v1.3.0')).toBe(mergeSha);
+  });
+
+  it('continues from a tag that only the remote has', async () => {
+    await failOnce();
+    fx.git('config', 'remote.origin.tagOpt', '--no-tags');
+    fx.git('tag', '-d', 'v1.3.0');
+    expect((await publish()).releaseUrl).toMatch(/v1\.3\.0$/);
+  });
+
+  it('refuses when the GitHub release already exists', async () => {
+    await publish();
+    process.env.GH_FAKE_RELEASE_VIEW = 'https://github.com/acme/widgets/releases/tag/v1.3.0';
+    await expect(publish()).rejects.toThrow(/v1\.3\.0 is already published: https:/);
+  });
+
+  it('refuses a second version for a merge commit that is already released', async () => {
+    await publish();
+    process.env.GH_FAKE_PR_LIST = JSON.stringify([prJson({ body: BODY.replace('1.3.0', '1.3.1') })]);
+    const err = await publish().catch((e) => e);
+    expect(err.message).toMatch(/already released as v1\.3\.0/);
+    expect(remoteTag('v1.3.1')).toBeNull();
+  });
+
+  it('refuses a version that is not above the previous release', async () => {
+    fx.git('tag', 'v1.4.0', 'main^');
+    await expect(publish()).rejects.toThrow(/v1\.3\.0 is not above v1\.4\.0/);
+    expect(remoteTag('v1.3.0')).toBeNull();
+  });
+
+  it('accepts a marker the maintainer raised, and shows the version change', async () => {
+    fx.git('tag', 'v1.2.0', 'main^');
+    process.env.GH_FAKE_PR_LIST = JSON.stringify([prJson({ body: BODY.replace('1.3.0', '2.0.0') })]);
+    const lines = [];
+    const logger = { ...createNullLogger(), plain: (m) => lines.push(m) };
+    const result = await publish({}, { logger });
+    expect(result.version).toEqual({ previous: '1.2.0', next: '2.0.0' });
+    expect(lines.join('\n')).toContain('v1.2.0 -> v2.0.0');
+  });
+
+  it('refuses when gh works on another repository than the remote', async () => {
+    fx.git('config', `url.${fx.remote}.insteadOf`, 'https://github.com/me/widgets');
+    fx.git('remote', 'set-url', 'origin', 'https://github.com/me/widgets');
+    await expect(publish()).rejects.toThrow(/"origin" is me\/widgets, but gh uses acme\/widgets/);
+    expect(remoteTag('v1.3.0')).toBeNull();
+    process.env.GH_FAKE_CANONICAL = 'acme/widgets'; // me/widgets was renamed
+    expect((await publish()).tag).toBe('v1.3.0');
+  });
+
+  it('reports a tag push whose reply was lost as pushed', async () => {
+    const runner = async (cmd, args, opts) => {
+      const r = await run(cmd, args, opts);
+      if (args[0] === 'push') throw new CommandError('git push timed out after 300s');
+      return r;
+    };
+    const err = await publish({}, { runner }).catch((e) => e);
+    expect(err.message).toMatch(/timed out/);
+    expect(err.partialState).toContain('Delete the remote tag: git push origin --delete refs/tags/v1.3.0');
+  });
+});
+
+describe('publish: confirmation and moved branches', () => {
+  it('a declined confirmation changes nothing', async () => {
+    const before = fx.snapshot();
+    const confirm = vi.fn(async () => false);
+    await expect(publish({ git: { fetchBeforeRelease: false } }, { yes: false, confirm })).rejects.toThrow(/Aborted by user/);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(fx.snapshot()).toEqual(before);
+    expect(calls().some((c) => c.args[0] === 'release')).toBe(false);
+  });
+
+  it('tags the merge commit even when production has moved on', async () => {
+    fx.git('switch', '-q', 'main');
+    fx.commit('fix: later hotfix');
+    fx.git('push', '-q', 'origin', 'main');
+    fx.git('switch', '-q', 'dev');
+    await publish();
+    expect(remoteTag('v1.3.0')).toBe(mergeSha);
+  });
+});
+
+describe('tag helpers never overwrite', () => {
+  it('neither locally nor on the remote', async () => {
+    const client = new GitClient({ cwd: fx.work });
+    fx.git('tag', 'v1.0.0', 'main^');
+    const before = fx.git('rev-parse', 'v1.0.0');
+    await expect(createAnnotatedTag(client, 'v1.0.0', mergeSha, 'x')).rejects.toThrow(/already exists/);
+    expect(fx.git('rev-parse', 'v1.0.0')).toBe(before);
+    git(fx.remote, 'tag', 'v1.0.0', 'main');
+    await expect(pushTag(client, 'origin', 'v1.0.0')).rejects.toThrow(/rejected/);
+    expect(remoteTag('v1.0.0')).toBe(mergeSha);
   });
 });

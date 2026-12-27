@@ -10,14 +10,15 @@ const truncationFooter = (omitted, total) =>
 /**
  * PR description: a short header plus the release notes. Notes that would push the body past
  * `maxLength` are cut at a line boundary and a footer says how many lines were left out.
+ * The version is always recorded in a hidden marker; `showVersion` also prints it.
  * @returns {{body: string, truncated: boolean}}
  */
-export function buildPullRequestBody({ branch, base, production, cutoff, commitCount, markdown, version }, { maxLength = MAX_PR_BODY } = {}) {
+export function buildPullRequestBody({ branch, base, production, cutoff, commitCount, markdown, version, showVersion = Boolean(version) }, { maxLength = MAX_PR_BODY } = {}) {
   const header = [
     ...(version ? [formatVersionMarker(version.next)] : []),
     `Release branch \`${branch}\` cut from \`${base}\` at \`${cutoff.slice(0, 12)}\`, targeting \`${production}\`.`,
     `${commitCount} commit${commitCount === 1 ? '' : 's'} since \`${production}\`.`,
-    ...(version ? [`Version: \`${version.tag}\``] : []),
+    ...(showVersion ? [`Version: \`${version.tag}\``] : []),
   ].join('\n');
   const full = `${header}\n\n${markdown}\n`;
   if (full.length <= maxLength) return { body: full, truncated: false };

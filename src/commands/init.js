@@ -11,7 +11,7 @@ export async function initCommand(opts, { logger, cwd = process.cwd(), ask = con
     await writeFile(target, content, { flag: 'wx' });
   } catch (e) {
     if (e.code !== 'EEXIST') throw new ReleaseError(`Cannot write ${target}: ${e.message}`, { cause: e });
-    const ok = opts.force || (await ask(`${target} already exists. Overwrite?`));
+    const ok = opts.force || (await ask(`${target} already exists. Overwrite?`, { hint: 'Re-run with --force to overwrite it, or choose another file with --output.' }));
     if (!ok) throw new UserAbortError(`Kept existing ${target}.`);
     await writeFile(target, content);
   }

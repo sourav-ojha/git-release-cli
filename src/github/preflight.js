@@ -1,40 +1,70 @@
+import { repoSlug, repoWebUrl } from '../git/remote-url.js';
 import { GitHubError } from '../utils/errors.js';
+
+/**
+ * Refuse when the Git remote and the repository `gh` works on differ (typically `origin` is a
+ * fork and gh's default is the upstream): the push would go to one and the PR or release to the
+ * other. Remotes that name no hosted repository, such as local paths, cannot be compared.
+ */
+export async function assertRemoteIsRepository(gh, git, { remote, repo }) {
+  const slug = await repoSlug(git, remote);
+  const same = (name) => name?.toLowerCase() === repo.toLowerCase();
+  if (!slug || same(slug)) return;
+  if (same(await gh.canonicalRepository((await repoWebUrl(git, remote)) ?? slug))) return; // renamed
+  throw new GitHubError(`Remote "${remote}" is ${slug}, but gh uses ${repo}.`, {
+    hint: 'Run "gh repo set-default" to pick the repository of the remote, or set git.remote to the matching remote.',
+  });
+}
 
 /**
  * Verify, before anything is created or pushed, that the labels, reviewers and assignees
  * a pull request will use exist. `gh pr create` fails on any of them only after the push.
- * Team reviewers ("org/team") are not verified; "@me" needs no check.
+ * Only a definite "does not exist" is an error; what cannot be checked (a token without access,
+ * an older gh) is a warning. Team reviewers ("org/team") and handles that gh expands itself
+ * ("@copilot") are not verified; "@me" needs no check.
  * @returns {Promise<{warnings: string[], reviewers: string[]}>} `reviewers` excludes the PR author
  */
 export async function assertPullRequestTargets(gh, { repo, labels = [], reviewers = [], assignees = [] }) {
   const warnings = [];
   let missingLabels = [];
   if (labels.length) {
-    const existing = new Set((await gh.listLabels(repo)).map((l) => l.toLowerCase()));
-    missingLabels = labels.filter((l) => !existing.has(l.toLowerCase()));
+    try {
+      const existing = new Set((await gh.listLabels(repo)).map((l) => l.toLowerCase()));
+      missingLabels = labels.filter((l) => !existing.has(l.toLowerCase()));
+    } catch (e) {
+      warnings.push(`Labels not verified: ${e.message}`);
+    }
   }
 
   // GitHub refuses a review request from the PR's own author, so drop that reviewer.
   let effectiveReviewers = reviewers;
-  if (reviewers.some((r) => !r.includes('/'))) {
-    const me = (await gh.currentLogin()).toLowerCase();
-    effectiveReviewers = reviewers.filter((r) => {
-      if (r.toLowerCase() !== me) return true;
-      warnings.push(`Reviewer "${r}" is the pull request author; skipped.`);
-      return false;
-    });
+  if (reviewers.some(isLogin)) {
+    try {
+      const me = (await gh.currentLogin()).toLowerCase();
+      effectiveReviewers = reviewers.filter((r) => {
+        if (r.toLowerCase() !== me) return true;
+        warnings.push(`Reviewer "${r}" is the pull request author; skipped.`);
+        return false;
+      });
+    } catch (e) {
+      // GITHUB_TOKEN and GitHub App tokens have no user, so they cannot be a configured reviewer
+      warnings.push(`Could not tell whether a reviewer is the pull request author: ${e.message}`);
+    }
   }
 
-  const users = [];
-  for (const r of effectiveReviewers) {
-    if (r.includes('/')) warnings.push(`Team reviewer "${r}" not verified.`);
-    else users.push(r);
-  }
-  for (const a of assignees) if (a !== '@me') users.push(a);
-
+  for (const r of effectiveReviewers) if (r.includes('/')) warnings.push(`Team reviewer "${r}" not verified.`);
+  const users = new Set([...effectiveReviewers, ...assignees].filter((u) => u !== '@me' && !u.includes('/')));
   const unknownUsers = [];
-  for (const login of [...new Set(users)]) {
-    if (!(await gh.isAssignable(repo, login))) unknownUsers.push(login);
+  for (const user of users) {
+    if (!isLogin(user)) {
+      warnings.push(`"${user}" not verified.`);
+      continue;
+    }
+    try {
+      if (!(await gh.isAssignable(repo, user))) unknownUsers.push(user);
+    } catch (e) {
+      warnings.push(`"${user}" not verified: ${e.message}`);
+    }
   }
 
   if (missingLabels.length || unknownUsers.length) {
@@ -47,3 +77,6 @@ export async function assertPullRequestTargets(gh, { repo, labels = [], reviewer
   }
   return { warnings, reviewers: effectiveReviewers };
 }
+
+/** A plain GitHub login, not a team ("org/team") or a handle gh expands ("@me", "@copilot"). */
+const isLogin = (name) => !name.includes('/') && !name.startsWith('@');

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCommit } from '../../src/changelog/parser.js';
 import { generateChangelog, EMPTY_NOTES } from '../../src/changelog/generator.js';
 import { categorize } from '../../src/changelog/categorizer.js';
+import { parseVersionMarker } from '../../src/release/version.js';
 import { buildPullRequestBody, MAX_PR_BODY } from '../../src/release/release-summary.js';
 
 let n = 0;
@@ -108,6 +109,13 @@ describe('buildPullRequestBody', () => {
     expect(body).toContain('1 of 1 lines omitted');
   });
 
+  it('keeps the version marker when the notes are truncated', () => {
+    const version = { previous: '1.2.3', next: '1.3.0', bump: 'minor', tag: 'v1.3.0' };
+    const { body, truncated } = buildPullRequestBody({ ...meta, version, markdown: '- x\n'.repeat(500) }, { maxLength: 600 });
+    expect(truncated).toBe(true);
+    expect(parseVersionMarker(body)).toBe('1.3.0');
+  });
+
   it('defaults to a limit below GitHub\'s 65,536 characters', () => {
     expect(MAX_PR_BODY).toBeLessThan(65536);
     const big = Array.from({ length: 5000 }, (_, i) => `- commit number ${i} with a reasonably long subject line here`).join('\n');
@@ -163,5 +171,15 @@ describe('links', () => {
   it('does not link #123 inside a word or a longer token', () => {
     const md = generateChangelog([raw('fix: abc#12 and #7x and #9')], { repoUrl }).markdown;
     expect(md).toContain('Abc#12 and #7x and [#9](https://github.com/o/r/issues/9)');
+  });
+});
+
+describe('unusual commit messages', () => {
+  it('lists a commit with an empty message instead of failing', () => {
+    expect(generateChangelog([raw('')]).markdown).toContain('(no commit message)');
+  });
+  it('links issue refs in breaking change notes', () => {
+    const md = generateChangelog([raw('feat!: x\n\nBREAKING CHANGE: see #55')], { repoUrl: 'https://github.com/o/r' }).markdown;
+    expect(md).toContain('**BREAKING:** see [#55](https://github.com/o/r/issues/55)');
   });
 });

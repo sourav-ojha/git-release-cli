@@ -352,7 +352,7 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
   });
   afterEach(() => {
     process.env.PATH = originalPath;
-    for (const k of ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_AUTH', 'GH_FAKE_CREATE', 'GH_FAKE_LABELS', 'GH_FAKE_MISSING_USERS', 'GH_FAKE_LOGIN']) delete process.env[k];
+    for (const k of ['GH_FAKE_LOG', 'GH_FAKE_PR_LIST', 'GH_FAKE_AUTH', 'GH_FAKE_CREATE', 'GH_FAKE_LABELS', 'GH_FAKE_MISSING_USERS', 'GH_FAKE_LOGIN', 'GH_FAKE_CANONICAL']) delete process.env[k];
   });
   const calls = () => readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const prOpts = { options: { createPullRequest: true }, pullRequest: { draft: true, labels: ['release'], reviewers: ['alice'], assignees: ['bob'], includeCommitAuthors: true } };
@@ -376,7 +376,7 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
     fx.commit('feat: big thing');
     fx.pushDev();
     process.env.GH_FAKE_PR_LIST = JSON.stringify([
-      { number: 7, url: 'https://github.com/acme/widgets/pull/7', state: 'OPEN', headRefName: BRANCH, baseRefName: 'main' },
+      { number: 7, url: 'https://github.com/acme/widgets/pull/7', state: 'OPEN', headRefName: BRANCH, baseRefName: 'main', isCrossRepository: false },
     ]);
     const result = await release(prOpts);
     expect(result.pullRequest).toEqual({ url: 'https://github.com/acme/widgets/pull/7', created: false });
@@ -394,6 +394,46 @@ describe('GitHub pull requests (fake gh on PATH)', () => {
     expect(err.partialState).toContain(`Delete the local branch: git branch -D ${BRANCH}`);
     expect(err.partialState).toContain(`Delete the remote branch: git push origin --delete refs/heads/${BRANCH}`);
     expect(fx.git('rev-parse', '--verify', BRANCH)).toBeTruthy();
+  });
+
+  it('names a PR that was created before gh failed', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_CREATE = 'partial';
+    const err = await release(prOpts).catch((e) => e);
+    expect(err.partialState.join('\n')).toMatch(/pull\/42 was created/);
+  });
+
+  it('releases with a token that has no user, such as GITHUB_TOKEN', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    process.env.GH_FAKE_LOGIN = '403';
+    const result = await release(prOpts);
+    expect(result.pullRequest.created).toBe(true);
+    expect(calls().find((c) => c.args[1] === 'create').args).toContain('alice');
+  });
+
+  it('refuses before any mutation when gh works on another repository than the remote', async () => {
+    fx.commit('feat: big thing');
+    fx.pushDev();
+    fx.git('config', `url.${fx.remote}.insteadOf`, 'https://github.com/me/widgets');
+    fx.git('remote', 'set-url', 'origin', 'https://github.com/me/widgets');
+    await expect(release(prOpts)).rejects.toThrow(/"origin" is me\/widgets, but gh uses acme\/widgets/);
+    expect(fx.git('branch', '--list', 'release/*')).toBe('');
+  });
+
+  it('notes a merged release that has not been published', async () => {
+    fx.git('tag', 'v1.2.3', 'main');
+    fx.commit('fix: x');
+    fx.pushDev();
+    process.env.GH_FAKE_PR_LIST = JSON.stringify([{
+      number: 3, url: 'https://github.com/acme/widgets/pull/3', state: 'MERGED', headRefName: 'release/old', baseRefName: 'main',
+      isCrossRepository: false, mergedAt: '2026-11-01T00:00:00Z', body: '<!-- release-cli:version=1.3.0 -->\nx',
+    }]);
+    const dry = { ...prOpts, options: { dryRun: true, createPullRequest: true } };
+    expect((await release(dry)).plan.notes.join('\n')).toMatch(/pull\/3 \(v1\.3\.0\) is merged but not published/);
+    git(fx.remote, 'tag', 'v1.3.0', 'main');
+    expect((await release(dry)).plan.notes.join('\n')).not.toMatch(/not published/);
   });
 
   it('stops before any mutation when gh is not authenticated', async () => {

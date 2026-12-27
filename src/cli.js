@@ -1,16 +1,29 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
-import { Command, InvalidArgumentError } from 'commander';
+import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { configCommand } from './commands/config.js';
 import { initCommand } from './commands/init.js';
 import { publishCommand, publishJson } from './commands/publish.js';
 import { releaseCommand, releaseJson } from './commands/release.js';
+import { interrupt, interruptSignal } from './utils/command-runner.js';
 import { createLogger } from './utils/logger.js';
 
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 
 const program = new Command();
-program.name('release-cli').description(pkg.description).version(pkg.version);
+program.name('release-cli').description(pkg.description).version(pkg.version).exitOverride();
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    // Second signal: the user does not want to wait for the report.
+    if (interruptSignal.aborted) process.exit(interruptSignal.reason.exitCode);
+    interrupt(signal);
+  });
+}
+
+const printFailure = (error) => process.stdout.write(`${JSON.stringify({
+  ok: false, error: error.message, step: error.step ?? null, hint: error.hint ?? null, partialState: error.partialState ?? [],
+})}\n`);
 
 let logger = createLogger();
 /**
@@ -28,11 +41,7 @@ const wrap = (fn, toJson) => async (...args) => {
   } catch (error) {
     reportError(error);
     process.exitCode = error.exitCode ?? 1;
-    if (json) {
-      process.stdout.write(`${JSON.stringify({
-        ok: false, error: error.message, step: error.step ?? null, hint: error.hint ?? null, partialState: error.partialState ?? [],
-      })}\n`);
-    }
+    if (json) printFailure(error);
   }
 };
 
@@ -100,4 +109,11 @@ program
   .option('--verbose', 'print debug output')
   .action(wrap((opts) => configCommand(opts, { logger })));
 
-await program.parseAsync(process.argv);
+try {
+  await program.parseAsync(process.argv);
+} catch (error) {
+  // Commander has already printed its message (usage error, --help or --version).
+  if (!(error instanceof CommanderError)) throw error;
+  process.exitCode = error.exitCode;
+  if (error.exitCode !== 0 && process.argv.includes('--json')) printFailure(error);
+}

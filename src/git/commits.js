@@ -1,8 +1,24 @@
 import { GitError, SafetyError } from '../utils/errors.js';
 
 const HASH_PATTERN = /^[0-9a-fA-F]{4,64}$/;
-const FIELD = '\u001f';
-const RECORD = '\u001e';
+
+/**
+ * Text from a commit without control characters (except tab and newline), so a message cannot
+ * drive the terminal the plan is printed on. CRLF becomes LF.
+ */
+const cleanText = (text) => text.replace(/\r\n/g, '\n').replace(/(?![\n\t])\p{Cc}/gu, '');
+
+/**
+ * Run `git log` and return one array of field values per commit. Fields and commits are
+ * separated by NUL, the only byte a commit cannot contain.
+ */
+async function logRecords(git, fields, args) {
+  const out = await git.exec(['log', '-z', `--format=${fields.join('%x00')}`, ...args]);
+  const values = out.split('\0');
+  const records = [];
+  for (let i = 0; i + fields.length <= values.length; i += fields.length) records.push(values.slice(i, i + fields.length));
+  return records;
+}
 
 export function assertCommitHashFormat(value) {
   if (typeof value !== 'string' || !HASH_PATTERN.test(value)) {
@@ -37,21 +53,13 @@ export async function isAncestor(git, ancestor, descendant) {
 
 /**
  * Commits reachable from `to` but not from `from`, newest first.
- * Uses unit/record separators so subjects and bodies can contain anything.
  */
 export async function listCommitsInRange(git, from, to, { includeMerges = false } = {}) {
-  const args = ['log', `--format=%H${FIELD}%h${FIELD}%an${FIELD}%ct${FIELD}%B${RECORD}`];
-  if (!includeMerges) args.push('--no-merges');
-  args.push(`${from}..${to}`);
-  const out = await git.exec(args);
-  return out
-    .split(RECORD)
-    .map((rec) => rec.replace(/^\n/, ''))
-    .filter((rec) => rec.trim() !== '')
-    .map((rec) => {
-      const [hash, shortHash, author, committedAt, ...rest] = rec.split(FIELD);
-      return { hash, shortHash, author, committedAt: Number(committedAt), message: rest.join(FIELD).trim() };
-    });
+  const args = includeMerges ? [] : ['--no-merges'];
+  const records = await logRecords(git, ['%H', '%h', '%an', '%ct', '%B'], [...args, `${from}..${to}`]);
+  return records.map(([hash, shortHash, author, committedAt, message]) => ({
+    hash, shortHash, author: cleanText(author), committedAt: Number(committedAt), message: cleanText(message).trim(),
+  }));
 }
 
 export async function mergeBase(git, a, b) {
@@ -79,17 +87,13 @@ export async function changedBlobs(git, from, to) {
 
 /**
  * Messages and committer times (unix seconds) of commits reachable from `ref` that were
- * committed at or after `since` (unix seconds).
+ * committed at or after `since` (unix seconds). The times are compared here because
+ * `git log --since` stops walking at the first older commit and misreads times near 1970.
  * @returns {Promise<{message: string, committedAt: number}[]>}
  */
 export async function listCommitMessagesSince(git, ref, since) {
-  const out = await git.exec(['log', `--since=@${since}`, `--format=%ct${FIELD}%B${RECORD}`, ref, '--']);
-  return out
-    .split(RECORD)
-    .map((rec) => rec.replace(/^\n/, ''))
-    .filter((rec) => rec.trim() !== '')
-    .map((rec) => {
-      const [committedAt, ...rest] = rec.split(FIELD);
-      return { committedAt: Number(committedAt), message: rest.join(FIELD).trim() };
-    });
+  const records = await logRecords(git, ['%ct', '%B'], [ref, '--']);
+  return records
+    .map(([committedAt, message]) => ({ committedAt: Number(committedAt), message: cleanText(message).trim() }))
+    .filter((c) => c.committedAt >= since);
 }

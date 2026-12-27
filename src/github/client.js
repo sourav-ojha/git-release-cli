@@ -72,6 +72,24 @@ export class GitHubClient {
     throw new GitHubError(`Could not check GitHub user "${login}": ${detail || `exit ${r.code}`}`);
   }
 
+  /**
+   * Current OWNER/NAME of a repository given by name or URL (GitHub follows renames), or null
+   * when `gh` cannot see it.
+   */
+  async canonicalRepository(repository) {
+    const r = await this.tryExec(['repo', 'view', repository, '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
+    return r.code === 0 ? r.stdout.trim() || null : null;
+  }
+
+  /** URL of the GitHub release for `tag`, or null when there is none. */
+  async releaseUrl(repo, tag) {
+    const r = await this.tryExec(['release', 'view', tag, '--repo', repo, '--json', 'url', '--jq', '.url']);
+    if (r.code === 0) return r.stdout.trim();
+    const detail = (r.stderr || r.stdout).trim();
+    if (/release not found|HTTP 404/i.test(detail)) return null;
+    throw new GitHubError(`Could not check for a GitHub release of ${tag}: ${detail || `exit ${r.code}`}`);
+  }
+
   /** Resolve the GitHub repository (OWNER/NAME) for the current checkout. */
   async resolveRepository() {
     const r = await this.tryExec(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);

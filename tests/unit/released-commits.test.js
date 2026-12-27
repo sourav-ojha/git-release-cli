@@ -52,3 +52,18 @@ describe('filterReleasedCommits', () => {
     expect(filterReleasedCommits(commits, []).kept.map((x) => x.hash)).toEqual(['c', 'b', 'a']);
   });
 });
+
+describe('single-commit squash subjects', () => {
+  it('matches a squash subject that GitHub suffixed with the PR number', () => {
+    const { omitted } = filterReleasedCommits([c('a', 'feat!: big break', 100)], [{ message: 'feat!: big break (#12)', committedAt: 200 }]);
+    expect(omitted.map((x) => x.hash)).toEqual(['a']);
+  });
+  it('strips only the last PR number', () => {
+    const { omitted } = filterReleasedCommits([c('a', 'fix: x (#3)', 100)], [{ message: 'fix: x (#3) (#12)', committedAt: 200 }]);
+    expect(omitted).toHaveLength(1);
+  });
+});
+
+it('counts a squash made in the same second as the commit', () => {
+  expect(filterReleasedCommits([c('a', 'fix: x', 100)], [squash(['fix: x'], 100)]).omitted).toHaveLength(1);
+});

@@ -26,6 +26,26 @@ describe('insertSection', () => {
   it('prepends when there is no H1 title', () => {
     expect(insertSection('## v1.2.0\n\n- old\n', SECTION)).toBe(`${SECTION}\n## v1.2.0\n\n- old\n`);
   });
+  it('keeps an introduction above the new section', () => {
+    const existing = '# Changelog\n\nAll notable changes.\n\n## 1.0.0\n\n- old\n';
+    expect(insertSection(existing, SECTION)).toBe(`# Changelog\n\nAll notable changes.\n\n${SECTION}\n## 1.0.0\n\n- old\n`);
+  });
+  it('keeps an introduction above the first section', () => {
+    expect(insertSection('# Changelog\n\nAll notable changes.\n', SECTION)).toBe(`# Changelog\n\nAll notable changes.\n\n${SECTION}`);
+  });
+  it('inserts below an Unreleased section (Keep a Changelog)', () => {
+    const existing = '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- wip\n\n## [1.0.0]\n\n- old\n';
+    expect(insertSection(existing, SECTION)).toBe(`# Changelog\n\n## [Unreleased]\n\n### Added\n\n- wip\n\n${SECTION}\n## [1.0.0]\n\n- old\n`);
+  });
+  it('is not fooled by headings inside a code block', () => {
+    const intro = '# Changelog\n\n```\n## sample\n```\n\n';
+    expect(insertSection(`${intro}## 1.0.0\n`, SECTION)).toBe(`${intro}${SECTION}\n## 1.0.0\n`);
+  });
+  it('keeps CRLF line endings and a byte order mark', () => {
+    const out = insertSection('\uFEFF# Changelog\r\n\r\n## 1.0.0\r\n', SECTION);
+    expect(out.startsWith('\uFEFF# Changelog\r\n\r\n## v1.3.0')).toBe(true);
+    expect(out.replace(/\r\n/g, '')).not.toMatch(/\n/);
+  });
   it('handles a title-only file', () => {
     expect(insertSection('# Changelog\n', SECTION)).toBe(`# Changelog\n\n${SECTION}`);
   });
@@ -35,7 +55,7 @@ describe('changelog.file config', () => {
   const cfg = (file) => validateConfig({ release: { baseBranch: 'dev', productionBranch: 'main' }, changelog: { file } });
   it('defaults to null', () => expect(validateConfig({ release: { baseBranch: 'dev', productionBranch: 'main' } }).changelog.file).toBeNull());
   it('accepts a relative path', () => expect(cfg('docs/CHANGELOG.md').changelog.file).toBe('docs/CHANGELOG.md'));
-  it.each(['/etc/passwd', '../CHANGELOG.md', 'docs/../../x.md', '-x.md', 'a\\b.md', '', 'docs/'])('rejects %s', (file) => {
+  it.each(['/etc/passwd', '../CHANGELOG.md', 'docs/../../x.md', '-x.md', 'a\\b.md', '', 'docs/', './CHANGELOG.md', 'docs//x.md', 'docs/./x.md'])('rejects %s', (file) => {
     expect(() => cfg(file)).toThrow(/changelog.file/);
   });
 });

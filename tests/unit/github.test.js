@@ -25,6 +25,10 @@ describe('buildCreateArgs', () => {
       '--body-file', '/tmp/b.md', '--draft', '--label', 'a', '--label', 'b', '--reviewer', 'r1', '--assignee', 'u1',
     ]);
   });
+  it('quotes labels containing commas or quotes, which gh reads as CSV', () => {
+    const args = buildCreateArgs({ base: 'main', head: 'h', title: 't', bodyFile: 'f', labels: ['a,b', 'say "hi" now', 'plain'] });
+    expect(args.slice(-6)).toEqual(['--label', '"a,b"', '--label', '"say ""hi"" now"', '--label', 'plain']);
+  });
   it('omits optional flags', () => {
     expect(buildCreateArgs({ base: 'main', head: 'h', title: 't', bodyFile: 'f' })).toEqual([
       'pr', 'create', '--base', 'main', '--head', 'h', '--title', 't', '--body-file', 'f',
@@ -32,8 +36,11 @@ describe('buildCreateArgs', () => {
   });
 });
 
-const fakeGh = (responses) => ({ exec: vi.fn(async (args) => responses(args)) });
-const pr = (state, over = {}) => ({ number: 1, url: 'https://x/pull/1', state, headRefName: 'h', baseRefName: 'main', ...over });
+const fakeGh = (responses) => {
+  const exec = vi.fn(async (args) => responses(args));
+  return { exec, tryExec: vi.fn(async (args) => ({ code: 0, stdout: await exec(args), stderr: '' })) };
+};
+const pr = (state, over = {}) => ({ number: 1, url: 'https://x/pull/1', state, headRefName: 'h', baseRefName: 'main', isCrossRepository: false, ...over });
 const params = { repo: 'o/r', base: 'main', head: 'h', title: 't', body: 'BODY' };
 
 describe('duplicate PR detection', () => {
@@ -71,6 +78,33 @@ describe('duplicate PR detection', () => {
   it('rejects output without a URL', async () => {
     const gh = fakeGh((a) => (a[1] === 'list' ? '[]' : 'created!'));
     await expect(ensurePullRequest(gh, params)).rejects.toThrow(/did not return a pull request URL/);
+  });
+  it('never adopts a fork PR that uses the same branch name', async () => {
+    const gh = fakeGh(() => JSON.stringify([pr('OPEN', { isCrossRepository: true })]));
+    expect(await findPullRequests(gh, params)).toEqual([]);
+    expect(gh.exec.mock.calls[0][0].join(' ')).toContain('isCrossRepository');
+  });
+  it('reports a PR that gh created before failing', async () => {
+    const gh = fakeGh(() => '[]');
+    gh.tryExec = async () => ({ code: 1, stdout: 'https://x/pull/9\n', stderr: 'pull request update failed' });
+    const err = await ensurePullRequest(gh, params).catch((e) => e);
+    expect(err.message).toMatch(/pull request update failed/);
+    expect(err.partialState.join('\n')).toMatch(/https:\/\/x\/pull\/9 was created/);
+  });
+  it('looks a PR up when gh failed without saying whether it created one', async () => {
+    let created = false;
+    const gh = fakeGh(() => JSON.stringify(created ? [pr('OPEN')] : []));
+    gh.tryExec = async () => { created = true; throw new Error('gh pr timed out after 60s'); };
+    const err = await ensurePullRequest(gh, params).catch((e) => e);
+    expect(err.message).toMatch(/timed out/);
+    expect(err.partialState.join('\n')).toMatch(/https:\/\/x\/pull\/1 was created/);
+  });
+  it('says so when it cannot tell whether a PR was created', async () => {
+    let failing = false;
+    const gh = fakeGh(() => { if (failing) throw new Error('offline'); return '[]'; });
+    gh.tryExec = async () => { failing = true; throw new Error('timed out'); };
+    const err = await ensurePullRequest(gh, params).catch((e) => e);
+    expect(err.partialState.join('\n')).toMatch(/may have been created/);
   });
   it('ignores PRs for other heads/bases', async () => {
     const gh = fakeGh(() => JSON.stringify([pr('OPEN', { headRefName: 'other' })]));
@@ -148,6 +182,27 @@ describe('assertPullRequestTargets', () => {
     const result = await assertPullRequestTargets(gh, { repo: 'o/r', labels: [], reviewers: ['acme/core'], assignees: ['@me'] });
     expect(result.warnings).toEqual(['Team reviewer "acme/core" not verified.']);
     expect(result.reviewers).toEqual(['acme/core']);
+    expect(gh.isAssignable).not.toHaveBeenCalled();
+  });
+  it('keeps reviewers and warns when the token has no user (GitHub Actions, App tokens)', async () => {
+    const gh = { ...stub(), currentLogin: async () => { throw new Error('Resource not accessible by integration (HTTP 403)'); } };
+    const result = await assertPullRequestTargets(gh, { repo: 'o/r', reviewers: ['alice'] });
+    expect(result.reviewers).toEqual(['alice']);
+    expect(result.warnings.join('\n')).toMatch(/pull request author.*HTTP 403/);
+  });
+  it('only warns when a label or user cannot be checked', async () => {
+    const fail = async () => { throw new Error('unknown command "label"'); };
+    const gh = { ...stub(), listLabels: fail, isAssignable: async () => { throw new Error('HTTP 403'); } };
+    const result = await assertPullRequestTargets(gh, { repo: 'o/r', labels: ['release'], reviewers: ['alice'] });
+    expect(result.reviewers).toEqual(['alice']);
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings.join('\n')).toMatch(/Labels not verified.*unknown command[\s\S]*"alice" not verified.*403/);
+  });
+  it('does not look up @-handles such as @copilot', async () => {
+    const gh = stub({ missing: ['@copilot'] });
+    const result = await assertPullRequestTargets(gh, { repo: 'o/r', reviewers: ['@copilot'], assignees: ['@copilot', '@me'] });
+    expect(result.reviewers).toEqual(['@copilot']);
+    expect(result.warnings).toEqual(['"@copilot" not verified.']);
     expect(gh.isAssignable).not.toHaveBeenCalled();
   });
   it('does not list labels when none are configured', async () => {
