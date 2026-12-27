@@ -2,8 +2,8 @@ import { SafetyError } from '../utils/errors.js';
 import { formatTimestamp } from '../utils/date.js';
 import { assertValidBranchName, localBranchExists, remoteBranchSha } from '../git/branches.js';
 
-export function generateBranchName({ branchPrefix, branchTimestampFormat }, date) {
-  return `${branchPrefix}/${formatTimestamp(date, branchTimestampFormat)}`;
+export function generateBranchName({ branchPrefix, branchTimestampFormat, timezone = 'local' }, date) {
+  return `${branchPrefix}/${formatTimestamp(date, branchTimestampFormat, { utc: timezone === 'utc' })}`;
 }
 
 /**

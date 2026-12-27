@@ -16,7 +16,7 @@ function capitalize(text) {
  * Non-conventional messages keep `type: null` and use the first line as subject.
  */
 export function parseCommit(raw) {
-  const parsed = parser.parse(raw.message);
+  const parsed = parser.parse(raw.message.trim() || '(no commit message)');
   const header = (parsed.header ?? raw.message.split('\n')[0] ?? '').trim();
   const conventional = Boolean(parsed.type && parsed.subject);
 

@@ -37,6 +37,13 @@ export class CommandError extends ReleaseError {
   }
 }
 
+/** SIGINT/SIGTERM: uses the conventional exit code, 128 + signal number. */
+export class InterruptedError extends ReleaseError {
+  constructor(signal, signalNumber) {
+    super(`Interrupted (${signal}).`, { exitCode: 128 + signalNumber });
+  }
+}
+
 export class UserAbortError extends ReleaseError {
   constructor(message = 'Aborted by user. Nothing was changed.') {
     super(message);

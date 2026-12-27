@@ -15,6 +15,12 @@ export function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
+/** Run git with fixed author/committer dates (ISO string) when `date` is given. */
+export function gitAt(cwd, date, ...args) {
+  const env = date ? { ...ENV, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : ENV;
+  return execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
 /**
  * Isolated fixture: bare "remote" + working clone.
  *   main: init -> shipped        dev: main + whatever tests add
@@ -29,11 +35,11 @@ export function createFixture() {
   git(work, 'remote', 'add', 'origin', remote);
 
   let n = 0;
-  const commit = (message, cwd = work) => {
+  const commit = (message, cwd = work, { date } = {}) => {
     n += 1;
     writeFileSync(path.join(cwd, `file-${n}.txt`), `${n}\n`);
     git(cwd, 'add', '.');
-    git(cwd, 'commit', '-q', '-m', message);
+    gitAt(cwd, date, 'commit', '-q', '-m', message);
     return git(cwd, 'rev-parse', 'HEAD');
   };
 
@@ -48,7 +54,7 @@ export function createFixture() {
     git: (...a) => git(work, ...a),
     pushDev: () => git(work, 'push', '-q', 'origin', 'dev'),
     snapshot: () => ({
-      local: git(work, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes'),
+      local: git(work, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'),
       remote: git(remote, 'for-each-ref', '--format=%(refname) %(objectname)'),
       status: git(work, 'status', '--porcelain'),
       head: git(work, 'symbolic-ref', 'HEAD'),

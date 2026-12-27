@@ -11,6 +11,21 @@ import { overridesFromOptions } from '../../src/commands/release.js';
 
 const minimal = { release: { baseBranch: 'dev', productionBranch: 'main' } };
 
+describe('changelog config', () => {
+  const cl = (changelog) => validateConfig({ ...minimal, changelog });
+  it('defaults to no customisation', () => {
+    expect(cl({})).toMatchObject({ changelog: { exclude: [], hiddenTypes: [], headings: {}, typeAliases: {} } });
+  });
+  it('accepts valid options', () => {
+    const c = cl({ exclude: ['^Bump '], hiddenTypes: ['chore'], headings: { feat: 'New' }, typeAliases: { feature: 'feat' } });
+    expect(c.changelog.headings).toEqual({ feat: 'New' });
+  });
+  it('rejects an invalid exclude regex', () => expect(() => cl({ exclude: ['(unclosed'] })).toThrow(/changelog.exclude/));
+  it('rejects unknown heading keys', () => expect(() => cl({ headings: { features: 'X' } })).toThrow(/changelog.headings/));
+  it('rejects hiding Breaking Changes', () => expect(() => cl({ hiddenTypes: ['breaking'] })).toThrow(/changelog.hiddenTypes/));
+  it('rejects aliasing into Breaking Changes', () => expect(() => cl({ typeAliases: { boom: 'breaking' } })).toThrow(/changelog.typeAliases/));
+});
+
 describe('config defaults and validation', () => {
   it('applies defaults (dry-run on by default)', () => {
     const c = validateConfig(minimal);

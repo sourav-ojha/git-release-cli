@@ -10,11 +10,12 @@ export class GitHubClient {
     this.runner = runner;
     this.logger = logger;
     this.timeout = timeout;
+    this.host = null;
   }
 
   async tryExec(args, { input } = {}) {
     this.logger?.debug(`gh ${args.map((a) => (a.length > 80 ? `${a.slice(0, 77)}...` : a)).join(' ')}`);
-    return this.runner('gh', args, { cwd: this.cwd, env: GH_ENV, timeout: this.timeout, input });
+    return this.runner('gh', args, { cwd: this.cwd, env: this.host ? { ...GH_ENV, GH_HOST: this.host } : GH_ENV, timeout: this.timeout, input });
   }
 
   async exec(args, opts) {
@@ -45,15 +46,69 @@ export class GitHubClient {
     }
   }
 
-  /** Resolve the GitHub repository (OWNER/NAME) for the current checkout. */
+  /** Names of all labels in the repository. */
+  async listLabels(repo) {
+    const out = await this.exec(['label', 'list', '--repo', repo, '--json', 'name', '--limit', '1000']);
+    let list;
+    try {
+      list = JSON.parse(out || '[]');
+    } catch (cause) {
+      throw new GitHubError('Could not parse "gh label list" output.', { cause });
+    }
+    if (!Array.isArray(list)) throw new GitHubError('Could not parse "gh label list" output (expected an array).');
+    return list.map((l) => l.name);
+  }
+
+  /** Login of the authenticated GitHub user (the author of PRs this tool creates). */
+  async currentLogin() {
+    return this.exec(['api', 'user', '--jq', '.login']);
+  }
+
+  /** True when `login` can be assigned in (is a collaborator of) the repository; false on HTTP 404. */
+  async isAssignable(repo, login) {
+    const r = await this.tryExec(['api', `repos/${repo}/assignees/${encodeURIComponent(login)}`]);
+    if (r.code === 0) return true;
+    const detail = (r.stderr || r.stdout).trim();
+    if (/HTTP 404/.test(detail)) return false;
+    throw new GitHubError(`Could not check GitHub user "${login}": ${detail || `exit ${r.code}`}`);
+  }
+
+  /**
+   * Current OWNER/NAME of a repository given by name or URL (GitHub follows renames), or null
+   * when `gh` cannot see it.
+   */
+  async canonicalRepository(repository) {
+    const r = await this.tryExec(['repo', 'view', repository, '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
+    return r.code === 0 ? r.stdout.trim() || null : null;
+  }
+
+  /** URL of the GitHub release for `tag`, or null when there is none. */
+  async releaseUrl(repo, tag) {
+    const r = await this.tryExec(['release', 'view', tag, '--repo', repo, '--json', 'url', '--jq', '.url']);
+    if (r.code === 0) return r.stdout.trim();
+    const detail = (r.stderr || r.stdout).trim();
+    if (/release not found|HTTP 404/i.test(detail)) return null;
+    throw new GitHubError(`Could not check for a GitHub release of ${tag}: ${detail || `exit ${r.code}`}`);
+  }
+
+  /**
+   * Resolve the GitHub repository (OWNER/NAME) for the current checkout. Later calls name it
+   * without its host, so they are pinned to that host (it may be a GitHub Enterprise server).
+   */
   async resolveRepository() {
-    const r = await this.tryExec(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
-    const name = r.stdout.trim();
-    if (r.code !== 0 || !name) {
-      throw new GitHubError(`GitHub CLI could not resolve this repository: ${r.stderr.trim() || 'no output'}`, {
+    const r = await this.tryExec(['repo', 'view', '--json', 'nameWithOwner,url']);
+    let view = null;
+    try {
+      if (r.code === 0) view = JSON.parse(r.stdout);
+    } catch {
+      // reported below
+    }
+    if (!view?.nameWithOwner) {
+      throw new GitHubError(`GitHub CLI could not resolve this repository: ${r.stderr.trim() || 'unexpected output'}`, {
         hint: 'Ensure the remote points at GitHub and, with several remotes, run "gh repo set-default".',
       });
     }
-    return name;
+    if (URL.canParse(view.url)) this.host = new URL(view.url).host;
+    return view.nameWithOwner;
   }
 }

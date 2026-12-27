@@ -1,8 +1,34 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { CommandError, MissingBinaryError } from './errors.js';
+import os from 'node:os';
+import { CommandError, InterruptedError, MissingBinaryError } from './errors.js';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+
+const running = new Set();
+const interruption = new AbortController();
+
+/** Aborted once `interrupt` was called; its reason is an InterruptedError. */
+export const interruptSignal = interruption.signal;
+
+/**
+ * Stop the running programs and refuse to start new ones, so the command in progress fails
+ * through its normal error path and can still report what it left behind.
+ */
+export function interrupt(signal) {
+  interruption.abort(new InterruptedError(signal, os.constants.signals[signal]));
+  for (const stop of running) stop();
+}
+
+/**
+ * How long to wait for more output once a program has ended. A helper it started (a background
+ * process of a Git hook, for example) can hold the pipes open for much longer.
+ */
+const PIPE_GRACE_MS = 2000;
+const PIPE_GRACE_STOPPED_MS = 500;
+
+/** Git and gh can print a remote URL with its credentials ("git@", a plain SSH user, is kept). */
+const redact = (text) => text.replace(/(:\/\/)(?!git@)[^\s/]+@/g, '$1***@');
 
 /**
  * Run a program without a shell. Arguments are always passed as an array.
@@ -11,6 +37,7 @@ const DEFAULT_TIMEOUT_MS = 120_000;
  */
 export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_MS, env } = {}) {
   return new Promise((resolve, reject) => {
+    if (interruptSignal.aborted) throw interruptSignal.reason;
     let child;
     try {
       child = spawn(command, args, {
@@ -25,21 +52,45 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
       return;
     }
 
+    let exited = false;
+    let stopping = false;
+    let pipeTimer;
+    const closePipesIn = (ms) => {
+      clearTimeout(pipeTimer);
+      // setImmediate: read what has already arrived before giving up on the rest
+      pipeTimer = setTimeout(() => setImmediate(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }), ms);
+    };
+    const stop = () => {
+      stopping = true;
+      if (exited) {
+        closePipesIn(PIPE_GRACE_STOPPED_MS);
+        return;
+      }
+      child.kill('SIGTERM');
+      setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+    };
+
+    running.add(stop);
     const out = [];
     const err = [];
     let timedOut = false;
     let settled = false;
     const timer = timeout
       ? setTimeout(() => {
+          if (exited) return; // it finished in time; only its output is being awaited
           timedOut = true;
-          child.kill('SIGTERM');
-          setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+          stop();
         }, timeout)
       : null;
 
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
+      running.delete(stop);
+      clearTimeout(pipeTimer);
       if (timer) clearTimeout(timer);
       fn(value);
     };
@@ -56,7 +107,15 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
         finish(reject, new CommandError(`Failed to run ${command}: ${cause.message}`, { command, args, cause }));
       }
     });
+    child.on('exit', () => {
+      exited = true;
+      closePipesIn(stopping ? PIPE_GRACE_STOPPED_MS : PIPE_GRACE_MS);
+    });
     child.on('close', (code, signal) => {
+      if (interruptSignal.aborted && code !== 0) {
+        finish(reject, interruptSignal.reason);
+        return;
+      }
       if (timedOut) {
         finish(
           reject,
@@ -69,7 +128,7 @@ export function run(command, args = [], { cwd, input, timeout = DEFAULT_TIMEOUT_
       }
       finish(resolve, {
         stdout: Buffer.concat(out).toString('utf8'),
-        stderr: Buffer.concat(err).toString('utf8'),
+        stderr: redact(Buffer.concat(err).toString('utf8')),
         code: code ?? (signal ? 128 : 1),
       });
     });

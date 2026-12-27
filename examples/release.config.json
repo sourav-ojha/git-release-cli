@@ -5,7 +5,10 @@
     "productionBranch": "main",
     "branchPrefix": "release",
     "branchTimestampFormat": "YYYYMMDD-HHmmss",
-    "productionMergeStyle": "merge"
+    "productionMergeStyle": "merge",
+    "timezone": "local",
+    "tagPrefix": "v",
+    "initialVersion": "0.1.0"
   },
   "pullRequest": {
     "title": "Release: {date}",
@@ -23,7 +26,13 @@
     "requireCleanWorkingTree": true
   },
   "changelog": {
-    "includeMerges": false
+    "includeMerges": false,
+    "links": true,
+    "file": null,
+    "exclude": [],
+    "hiddenTypes": [],
+    "headings": {},
+    "typeAliases": {}
   },
   "options": {
     "dryRun": true,
