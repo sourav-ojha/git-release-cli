@@ -1,6 +1,6 @@
 {
   "name": "@souravojha/git-release-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reusable Git release automation CLI: release branch, categorized changelog, GitHub PR.",
   "type": "module",
   "license": "MIT",
