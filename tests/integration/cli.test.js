@@ -212,8 +212,10 @@ describe('release-cli binary', () => {
       // twice: npx passes on a signal that the terminal has already sent to this process
       if (waiting && /Pushed release\//.test(stderr)) setTimeout(() => { child.kill('SIGTERM'); setTimeout(() => child.kill('SIGTERM'), 5); }, 1500);
     });
-    const code = await new Promise((resolve) => { child.on('close', resolve); });
-    expect(code).toBe(143);
+    const [code, signal] = await new Promise((resolve) => { child.on('close', (...ended) => resolve(ended)); });
+    // The second signal can land while Node is already exiting, after the report was written, and
+    // then ends the process itself. A shell sees 143 (128 + SIGTERM) in both cases.
+    expect(signal ?? code).toBe(signal ? 'SIGTERM' : 143);
     const out = JSON.parse(stdout);
     expect(out.error).toMatch(/Interrupted/);
     expect(out.partialState.join('\n')).toMatch(/was pushed to "origin"/);
